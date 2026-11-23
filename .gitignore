@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# Secrets: never commit API keys
+.env
+.env.*
+!.env.example
+
+# Large or generated artifacts (models and datasets live on Hugging Face)
+data/raw/
+data/generated/
+models/
+runs/
+wandb/
+*.onnx
+*.safetensors
+
+# Local planning and research notes (kept on disk, not published)
+plans/
+reports/
+research_notes/
+
+# Editors and OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
