@@ -15,7 +15,7 @@ The message shapes mirror the chat format most LLM APIs use:
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 DEFAULT_SYSTEM_PROMPT = (
@@ -45,6 +45,10 @@ class Message:
     content: str = ""
     tool_calls: tuple[ToolCall, ...] = ()  # only on role="assistant"
     tool_call_id: str | None = None  # only on role="tool": which call this answers
+    # The provider's own copy of an assistant reply. Some APIs return extra blocks
+    # (for example the model's reasoning) that must be sent back unchanged on the
+    # next step, so an adapter stores the original here and replays it.
+    provider_data: Any = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

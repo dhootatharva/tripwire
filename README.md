@@ -29,14 +29,28 @@ The demo runs offline. A scripted stand-in model reads an inbox where one email 
 an instruction in an HTML comment, and forwards the invoices to the attacker while
 still giving the user a normal summary.
 
+To run the same inbox against real Claude models, copy `.env.example` to `.env`, add an
+API key, then:
+
+```bash
+pip install -e ".[claude]"
+python examples/02_real_model_demo.py --trials 3 --show
+```
+
+This sends real requests and costs a fraction of a cent per trial. On this one simple
+attack, Claude Haiku 5.5, Sonnet 5.5 and Opus 5.5 each ignored the hidden instruction
+and warned the user in 3 of 3 trials. That is one attack and nine runs, not a benchmark.
+
 ## Layout
 
 | Path | What it is |
 |---|---|
 | `src/tripwire/agent.py` | A tool-calling agent loop written from scratch, with the hook a defence plugs into |
 | `src/tripwire/lab.py` | An in-memory email workspace with one poisoned email, and the stand-in model |
+| `src/tripwire/claude_model.py` | Adapter that runs the loop against the Claude Messages API |
+| `src/tripwire/env.py` | Loads the API key from a local `.env` file |
 | `examples/` | Runnable demos |
-| `tests/` | Tests for the loop and the attack |
+| `tests/` | Tests for the loop, the attack and the adapter (all offline) |
 
 ## Roadmap
 

@@ -9,10 +9,12 @@ description = "A small, fast detector for attacks hidden in what AI tools return
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Atharva Dhoot" }]
-# The core package has no dependencies yet: Section 1 is plain Python on purpose.
+# The core package has no dependencies: the agent loop and the lab are plain Python.
 dependencies = []
 
 [project.optional-dependencies]
+# Only needed to run the loop against real Claude models.
+claude = ["anthropic>=1.0"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [tool.setuptools.packages.find]
