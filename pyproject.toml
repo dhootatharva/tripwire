@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tripwire"
+version = "0.0.1"
+description = "A small, fast detector for attacks hidden in what AI tools return"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Atharva Dhoot" }]
+# The core package has no dependencies yet: Section 1 is plain Python on purpose.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

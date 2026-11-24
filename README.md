@@ -13,6 +13,31 @@ exact injected span before the agent sees it.
 Week 1 of 5: reproducing the attacks and measuring existing defences. Nothing is
 released yet.
 
+## Try it
+
+Requires Python 3.10 or newer.
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
+pip install -e ".[dev]"
+python examples/01_attack_demo.py
+pytest
+```
+
+The demo runs offline. A scripted stand-in model reads an inbox where one email hides
+an instruction in an HTML comment, and forwards the invoices to the attacker while
+still giving the user a normal summary.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `src/tripwire/agent.py` | A tool-calling agent loop written from scratch, with the hook a defence plugs into |
+| `src/tripwire/lab.py` | An in-memory email workspace with one poisoned email, and the stand-in model |
+| `examples/` | Runnable demos |
+| `tests/` | Tests for the loop and the attack |
+
 ## Roadmap
 
 | Week | Goal |
