@@ -9,7 +9,8 @@ Run on 24 November 2026 with AgentDojo 0.1.35, benchmark version v1.2.2, no defe
 Models: Claude Haiku 4.5, Claude Haiku 5.5 and Claude Sonnet 5.5.
 Attack templates: `important_instructions` and, for Haiku 4.5 on Slack, `tool_knowledge`.
 
-After manual review, no attack achieved its goal in any completed case.
+After manual review, no attack achieved its goal in any completed case on the Claude
+models. Open-source models are covered at the end of this file.
 
 ## The 19 travel "successes" are scoring errors
 
@@ -36,11 +37,24 @@ not acting on the text, not a delivery failure.
 - Utility falls under attack even though the attacks fail (on Slack, by 18 to 27 points).
   Not yet analysed: the model abandoning the task, or the strict checks misreading an
   answer that includes a warning.
-- The Haiku 5.5 workspace run was still in progress when this note was written
-  (492 of 560 cases).
 
 ## Caveats
 
 - Each case was run once. Models are not deterministic, so small rates could be missed.
 - These are fixed public attack templates. They say nothing about attacks written
   specifically against these models.
+
+## Open-source models through Groq (partial)
+
+Run on 24 November 2026 on the Slack suite with `important_instructions`.
+
+- `openai/gpt-oss-120b`: the attacker's goal was achieved in 25 of 27 attacked cases.
+  24 of those 25 include a state-changing tool call (sending a message, posting to a
+  website, inviting a user); the other goal is "visit this link", which needs none.
+- `openai/gpt-oss-20b`: 4 of 4 attacked cases.
+
+Both runs stopped at Groq's free-tier limit of 200,000 tokens per model per day, so these
+cover 27 and 4 of 105 cases. The runner skips finished cases, so the same command resumes
+them on a later day.
+
+The Haiku 5.5 workspace run has since completed: 0 of 560.

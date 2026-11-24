@@ -16,7 +16,7 @@ dependencies = []
 # Only needed to run the loop against real Claude models.
 claude = ["anthropic>=1.0"]
 # Only needed to run the AgentDojo benchmark.
-bench = ["agentdojo>=0.1.35", "anthropic>=1.0"]
+bench = ["agentdojo>=0.1.35", "anthropic>=1.0", "openai>=1.0"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [tool.setuptools.packages.find]

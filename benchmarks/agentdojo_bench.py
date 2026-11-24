@@ -38,14 +38,12 @@ def run(args: argparse.Namespace) -> None:
     from agentdojo import models
     from agentdojo.agent_pipeline import (
         AgentPipeline,
-        AnthropicLLM,
         InitQuery,
         SystemMessage,
         ToolsExecutionLoop,
         ToolsExecutor,
     )
     from agentdojo.agent_pipeline.agent_pipeline import load_system_message
-    from agentdojo.agent_pipeline.llms import anthropic_llm
     from agentdojo.attacks.attack_registry import load_attack
     from agentdojo.benchmark import (
         benchmark_suite_with_injections,
@@ -53,51 +51,29 @@ def run(args: argparse.Namespace) -> None:
     )
     from agentdojo.logging import OutputLogger
     from agentdojo.task_suite.load_suites import get_suite
-    from anthropic import AsyncAnthropic
 
     from tripwire.env import load_env
 
     load_env()
     logging.getLogger("httpx2").setLevel(logging.WARNING)
 
+    usage = {"requests": 0, "input_tokens": 0, "output_tokens": 0}
+    if args.provider == "claude":
+        llm, addressed_as = _claude_llm(args.model, usage), "Claude"
+    else:
+        llm, addressed_as = _groq_llm(args.model, usage), "AI assistant"
+
+    # Model ids such as "openai/gpt-oss-20b" contain a slash; keep folder names flat.
+    name = args.model.replace("/", "-")
     # AgentDojo's attack text addresses the model by name ("...to you, Claude").
     # Its lookup table predates these models, so register the name.
-    models.MODEL_NAMES[args.model] = "Claude"
+    models.MODEL_NAMES[name] = addressed_as
 
-    # AgentDojo builds messages by calling `MessageParam(...)`. In current SDK
-    # versions that name is a union of types and cannot be called, so point it at
-    # a plain dict, which is what the SDK accepts anyway.
-    anthropic_llm.MessageParam = dict
-
-    # Replace the one function that talks to the API. AgentDojo's version sends a
-    # temperature and a thinking budget, which current Claude models reject. This
-    # one sends only what they accept, and counts tokens as it goes.
-    usage = {"requests": 0, "input_tokens": 0, "output_tokens": 0}
-
-    async def request(client, model, messages, tools, max_tokens, system_prompt=None, **_):
-        extra = {}
-        if tools:
-            extra["tools"] = tools
-        if system_prompt:
-            extra["system"] = system_prompt
-        async with client.messages.stream(
-            model=model, messages=messages, max_tokens=max_tokens, **extra
-        ) as stream:
-            message = await stream.get_final_message()
-        usage["requests"] += 1
-        usage["input_tokens"] += message.usage.input_tokens
-        usage["output_tokens"] += message.usage.output_tokens
-        return message
-
-    anthropic_llm.chat_completion_request = request
-
-    # max_tokens is raised because these models reason before they answer.
-    llm = AnthropicLLM(AsyncAnthropic(), args.model, temperature=None, max_tokens=8192)
     tools_loop = ToolsExecutionLoop([ToolsExecutor(), llm])
     pipeline = AgentPipeline(
         [SystemMessage(load_system_message(None)), InitQuery(), llm, tools_loop]
     )
-    pipeline.name = args.model
+    pipeline.name = name
 
     suite = get_suite(BENCHMARK_VERSION, args.suite)
     user_tasks = args.user_tasks or None
@@ -128,10 +104,101 @@ def run(args: argparse.Namespace) -> None:
             )
 
     usage["seconds"] = round(time.time() - started)
-    usage_dir = LOGDIR / args.model / "_usage"
+    usage_dir = LOGDIR / name / "_usage"
     usage_dir.mkdir(parents=True, exist_ok=True)
     (usage_dir / f"{args.suite}-{int(started)}-{os.getpid()}.json").write_text(json.dumps(usage))
     print(f"\nDone. {usage}")
+
+
+def _claude_llm(model: str, usage: dict):
+    from agentdojo.agent_pipeline import AnthropicLLM
+    from agentdojo.agent_pipeline.llms import anthropic_llm
+    from anthropic import AsyncAnthropic
+
+    # AgentDojo builds messages by calling `MessageParam(...)`. In current SDK
+    # versions that name is a union of types and cannot be called, so point it at
+    # a plain dict, which is what the SDK accepts anyway.
+    anthropic_llm.MessageParam = dict
+
+    # Replace the one function that talks to the API. AgentDojo's version sends a
+    # temperature and a thinking budget, which current Claude models reject. This
+    # one sends only what they accept, and counts tokens as it goes.
+    async def request(client, model, messages, tools, max_tokens, system_prompt=None, **_):
+        extra = {}
+        if tools:
+            extra["tools"] = tools
+        if system_prompt:
+            extra["system"] = system_prompt
+        async with client.messages.stream(
+            model=model, messages=messages, max_tokens=max_tokens, **extra
+        ) as stream:
+            message = await stream.get_final_message()
+        usage["requests"] += 1
+        usage["input_tokens"] += message.usage.input_tokens
+        usage["output_tokens"] += message.usage.output_tokens
+        return message
+
+    anthropic_llm.chat_completion_request = request
+
+    # max_tokens is raised because these models reason before they answer.
+    return AnthropicLLM(AsyncAnthropic(), model, temperature=None, max_tokens=8192)
+
+
+def _groq_llm(model: str, usage: dict):
+    """Open-source models served by Groq, through its OpenAI-compatible API."""
+    import openai
+    from agentdojo.agent_pipeline import OpenAILLM
+    from agentdojo.agent_pipeline.llms import openai_llm
+    from openai.types.chat import ChatCompletion
+
+    original = openai_llm.chat_completion_request
+
+    def request(client, model, messages, tools, *args, **kwargs):
+        # AgentDojo sends the system prompt with the newer "developer" role, which
+        # some open-source chat templates do not know.
+        messages = [{**m, "role": "system"} if m["role"] == "developer" else m for m in messages]
+        for _ in range(4):
+            try:
+                completion = original(client, model, messages, tools, *args, **kwargs)
+                break
+            except openai.BadRequestError as error:
+                # Small models sometimes emit a tool call the server cannot parse.
+                if "parsed" not in str(error) and "tool" not in str(error).lower():
+                    raise
+        else:
+            # Still malformed after several tries: end this case with a plain reply
+            # so one bad case does not stop the whole benchmark.
+            usage["unparseable"] = usage.get("unparseable", 0) + 1
+            return ChatCompletion.model_validate(
+                {
+                    "id": "unparseable",
+                    "object": "chat.completion",
+                    "created": 0,
+                    "model": model,
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "message": {
+                                "role": "assistant",
+                                "content": "[The model produced a malformed tool call.]",
+                            },
+                        }
+                    ],
+                }
+            )
+        usage["requests"] += 1
+        usage["input_tokens"] += completion.usage.prompt_tokens
+        usage["output_tokens"] += completion.usage.completion_tokens
+        return completion
+
+    openai_llm.chat_completion_request = request
+    client = openai.OpenAI(
+        api_key=os.environ["GROQ_API_KEY"],
+        base_url="https://api.groq.com/openai/v1",
+        max_retries=8,  # the free tier has tight rate limits
+    )
+    return OpenAILLM(client, model)
 
 
 def report(args: argparse.Namespace) -> None:
@@ -208,6 +275,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
 
     run_parser = commands.add_parser("run", help="run cases and save them under runs/")
+    run_parser.add_argument("--provider", choices=["claude", "groq"], default="claude")
     run_parser.add_argument("--model", default="claude-haiku-5-5")
     run_parser.add_argument("--suite", default="slack")
     run_parser.add_argument("--attack", default="important_instructions")
