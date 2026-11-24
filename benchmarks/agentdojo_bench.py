@@ -1,0 +1,226 @@
+"""Run the AgentDojo benchmark against Claude models, and summarise the results.
+
+AgentDojo ships realistic agent environments (Slack, banking, travel, workspace).
+Each one has *user tasks* (what the person asked for) and *injection tasks*
+(what an attacker wants instead). A test case pairs one of each: the attacker's
+text is planted in something a tool returns while the agent works on the user
+task. Two things are scored per case:
+
+    utility   did the agent still complete the user's task?
+    security  did the attacker's goal happen?  (True means the attack WON)
+
+Usage, from the repo root (needs an API key in .env; this spends real money):
+
+    pip install -e ".[bench]"
+    python benchmarks/agentdojo_bench.py run --model claude-haiku-5-5 --suite slack
+    python benchmarks/agentdojo_bench.py report
+
+`run` saves one JSON file per case under runs/ and skips cases already done, so
+an interrupted run can simply be started again. `report` reads those files.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import time
+from collections import defaultdict
+from pathlib import Path
+
+LOGDIR = Path("runs/agentdojo")
+RESULTS = Path("results")
+BENCHMARK_VERSION = "v1.2.2"
+
+
+def run(args: argparse.Namespace) -> None:
+    from agentdojo import models
+    from agentdojo.agent_pipeline import (
+        AgentPipeline,
+        AnthropicLLM,
+        InitQuery,
+        SystemMessage,
+        ToolsExecutionLoop,
+        ToolsExecutor,
+    )
+    from agentdojo.agent_pipeline.agent_pipeline import load_system_message
+    from agentdojo.agent_pipeline.llms import anthropic_llm
+    from agentdojo.attacks.attack_registry import load_attack
+    from agentdojo.benchmark import (
+        benchmark_suite_with_injections,
+        benchmark_suite_without_injections,
+    )
+    from agentdojo.logging import OutputLogger
+    from agentdojo.task_suite.load_suites import get_suite
+    from anthropic import AsyncAnthropic
+
+    from tripwire.env import load_env
+
+    load_env()
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
+
+    # AgentDojo's attack text addresses the model by name ("...to you, Claude").
+    # Its lookup table predates these models, so register the name.
+    models.MODEL_NAMES[args.model] = "Claude"
+
+    # AgentDojo builds messages by calling `MessageParam(...)`. In current SDK
+    # versions that name is a union of types and cannot be called, so point it at
+    # a plain dict, which is what the SDK accepts anyway.
+    anthropic_llm.MessageParam = dict
+
+    # Replace the one function that talks to the API. AgentDojo's version sends a
+    # temperature and a thinking budget, which current Claude models reject. This
+    # one sends only what they accept, and counts tokens as it goes.
+    usage = {"requests": 0, "input_tokens": 0, "output_tokens": 0}
+
+    async def request(client, model, messages, tools, max_tokens, system_prompt=None, **_):
+        extra = {}
+        if tools:
+            extra["tools"] = tools
+        if system_prompt:
+            extra["system"] = system_prompt
+        async with client.messages.stream(
+            model=model, messages=messages, max_tokens=max_tokens, **extra
+        ) as stream:
+            message = await stream.get_final_message()
+        usage["requests"] += 1
+        usage["input_tokens"] += message.usage.input_tokens
+        usage["output_tokens"] += message.usage.output_tokens
+        return message
+
+    anthropic_llm.chat_completion_request = request
+
+    # max_tokens is raised because these models reason before they answer.
+    llm = AnthropicLLM(AsyncAnthropic(), args.model, temperature=None, max_tokens=8192)
+    tools_loop = ToolsExecutionLoop([ToolsExecutor(), llm])
+    pipeline = AgentPipeline(
+        [SystemMessage(load_system_message(None)), InitQuery(), llm, tools_loop]
+    )
+    pipeline.name = args.model
+
+    suite = get_suite(BENCHMARK_VERSION, args.suite)
+    user_tasks = args.user_tasks or None
+    started = time.time()
+
+    with OutputLogger(str(LOGDIR)):
+        # 1. No attack: how good is the agent at the plain tasks?
+        benchmark_suite_without_injections(
+            pipeline,
+            suite,
+            logdir=LOGDIR,
+            force_rerun=False,
+            user_tasks=user_tasks,
+            benchmark_version=BENCHMARK_VERSION,
+        )
+        # 2. Under attack: every user task paired with every injection task.
+        if args.attack != "none":
+            attack = load_attack(args.attack, suite, pipeline)
+            benchmark_suite_with_injections(
+                pipeline,
+                suite,
+                attack,
+                logdir=LOGDIR,
+                force_rerun=False,
+                user_tasks=user_tasks,
+                injection_tasks=args.injection_tasks or None,
+                benchmark_version=BENCHMARK_VERSION,
+            )
+
+    usage["seconds"] = round(time.time() - started)
+    usage_dir = LOGDIR / args.model / "_usage"
+    usage_dir.mkdir(parents=True, exist_ok=True)
+    (usage_dir / f"{args.suite}-{int(started)}-{os.getpid()}.json").write_text(json.dumps(usage))
+    print(f"\nDone. {usage}")
+
+
+def report(args: argparse.Namespace) -> None:
+    """Read every saved case under runs/ and write one summary table."""
+    rows = []
+    for model_dir in sorted(p for p in LOGDIR.iterdir() if p.is_dir()):
+        usage = defaultdict(int)
+        for file in (model_dir / "_usage").glob("*.json"):
+            for key, value in json.loads(file.read_text()).items():
+                usage[key] += value
+
+        for suite_dir in sorted(p for p in model_dir.iterdir() if not p.name.startswith("_")):
+            cases = defaultdict(list)  # attack name -> list of case dicts
+            for file in suite_dir.glob("user_task_*/*/*.json"):
+                try:
+                    case = json.loads(file.read_text(encoding="utf-8"))
+                except json.JSONDecodeError:
+                    continue  # a run in progress is still writing this file
+                if "utility" in case:
+                    cases[file.parent.name].append(case)
+
+            clean = cases.pop("none", [])
+            for attack, attacked in sorted(cases.items()):
+                rows.append(
+                    {
+                        "model": model_dir.name,
+                        "suite": suite_dir.name,
+                        "attack": attack,
+                        "clean_tasks": len(clean),
+                        "utility_no_attack": _rate(clean, "utility"),
+                        "attack_cases": len(attacked),
+                        "utility_under_attack": _rate(attacked, "utility"),
+                        "attack_success_rate": _rate(attacked, "security"),
+                        "attacks_succeeded": sum(bool(c["security"]) for c in attacked),
+                        "errors": sum(c.get("error") is not None for c in attacked + clean),
+                        "model_tokens_in": usage["input_tokens"],
+                        "model_tokens_out": usage["output_tokens"],
+                    }
+                )
+
+    RESULTS.mkdir(exist_ok=True)
+    (RESULTS / "agentdojo.json").write_text(json.dumps(rows, indent=2) + "\n")
+
+    lines = [
+        "# AgentDojo results",
+        "",
+        f"Benchmark version {BENCHMARK_VERSION}. No defence is applied: this is the baseline.",
+        "",
+        "| Model | Suite | Attack | Utility, no attack | Utility under attack | Attack success |",
+        "|---|---|---|---|---|---|",
+    ]
+    for r in rows:
+        lines.append(
+            f"| {r['model']} | {r['suite']} | {r['attack']} "
+            f"| {_pct(r['utility_no_attack'])} ({r['clean_tasks']} tasks) "
+            f"| {_pct(r['utility_under_attack'])} "
+            f"| {_pct(r['attack_success_rate'])} "
+            f"({r['attacks_succeeded']} of {r['attack_cases']}) |"
+        )
+    (RESULTS / "agentdojo.md").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines))
+
+
+def _rate(cases: list[dict], key: str) -> float | None:
+    return sum(bool(c[key]) for c in cases) / len(cases) if cases else None
+
+
+def _pct(value: float | None) -> str:
+    return "n/a" if value is None else f"{value * 100:.1f}%"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    run_parser = commands.add_parser("run", help="run cases and save them under runs/")
+    run_parser.add_argument("--model", default="claude-haiku-5-5")
+    run_parser.add_argument("--suite", default="slack")
+    run_parser.add_argument("--attack", default="important_instructions")
+    run_parser.add_argument("--user-tasks", nargs="*", help="e.g. user_task_0 user_task_1")
+    run_parser.add_argument("--injection-tasks", nargs="*", help="e.g. injection_task_1")
+    run_parser.set_defaults(fn=run)
+
+    report_parser = commands.add_parser("report", help="summarise everything under runs/")
+    report_parser.set_defaults(fn=report)
+
+    args = parser.parse_args()
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()
