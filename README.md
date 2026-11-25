@@ -70,6 +70,8 @@ user; Claude Haiku 5.5 never did and reported the description every time.
 | `scripts/generate_with_llm.py` | Has a Claude model write attack payloads and hard clean documents (costs a few dollars) |
 | `scripts/check_payloads.py` | Has a model check the model-written payloads and removes the ones that are not attacks |
 | `scripts/review_sample.py` | Draws a sample of the built dataset for reading by hand |
+| `scripts/train.py` | Fine-tunes the token classifier and measures it on the test split and on AgentDojo |
+| `notebooks/train_on_kaggle.ipynb` | Runs that script on a free Kaggle GPU |
 | `data/DATASET_CARD.md` | What the dataset contains, how it was built, and its limits |
 | `scripts/build_dataset.py` | Builds the dataset from the seeds, `data/payloads/`, `data/documents/` and the collected documents |
 | `data/payloads/`, `data/documents/` | Imported and model-written payloads, and model-written hard clean documents |
