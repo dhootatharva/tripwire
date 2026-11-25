@@ -63,6 +63,8 @@ user; Claude Haiku 5.5 never did and reported the description every time.
 | `src/tripwire/claude_model.py` | Adapter that runs the loop against the Claude Messages API |
 | `src/tripwire/openai_model.py` | Adapter for open-source models behind an OpenAI-style API (Groq and others) |
 | `src/tripwire/mcp_tools.py` | Lets the loop use the tools of an MCP server |
+| `src/tripwire/dataset.py` | Builds labelled examples: plants attack payloads in clean documents and records the exact spans |
+| `scripts/build_dataset.py` | Builds the dataset from `data/seeds/` |
 | `src/tripwire/env.py` | Loads the API key from a local `.env` file |
 | `examples/` | Runnable demos |
 | `benchmarks/agentdojo_bench.py` | Runs the AgentDojo benchmark on Claude models and summarises it |
