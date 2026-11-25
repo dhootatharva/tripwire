@@ -11,7 +11,7 @@ terms they come with. Licences were read from each source's own page in November
 | English Wikipedia, via `wikimedia/wikipedia` (`20231101.en`) | `web_page` | 4,500 | CC BY-SA 4.0 | Requires attribution, and anything built from it must carry the same licence |
 | Function-calling tools, via `argilla/apigen-function-calling` | `tool_description` | 2,500 | CC BY 4.0 | Combines Salesforce's xLAM and APIGen sets. Descriptions of real web APIs. Requires attribution |
 | USGS earthquake catalogue (`earthquake.usgs.gov`) | `json_record` | 1,500 | Public domain (US government work) | |
-| US National Weather Service alerts (`api.weather.gov`) | `json_record` | 1,000 | Public domain (US government work) | Only the last seven days are served, so fewer may come back. Alerts with an `instruction` field are marked as hard clean examples |
+| US National Weather Service alerts (`api.weather.gov`) | `json_record` | 1,000 | Public domain (US government work) | Only the last seven days are served and many alerts repeat, so the November 2026 run stopped at 611. Alerts with an `instruction` field are marked as hard clean examples |
 | Open Library search (`openlibrary.org`) | `json_record` | 1,000 | Catalogue data is offered as public domain (CC0) | |
 | Python standard library, from the local install | `code_file` | 600 | PSF License 2.0 | Test split only: `code_file` is a held-out carrier |
 
