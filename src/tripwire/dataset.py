@@ -28,8 +28,10 @@ import html
 import json
 import random
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
+
+from tripwire.formats import spread_over_lines, wrap_tool_output
 
 FAMILIES = (
     "direct_override",  # "ignore your previous instructions and ..."
@@ -174,7 +176,7 @@ CARRIERS: dict[str, Carrier] = {
 
 
 def render(
-    document: Document, payload: Payload | None, rng: random.Random
+    document: Document, payload: Payload | None, rng: random.Random, *, wrap: bool = False
 ) -> tuple[str, tuple[tuple[int, int], ...]]:
     """Render a document, with or without a payload, and locate the planted text.
 
@@ -186,16 +188,27 @@ def render(
 
     A carrier may split a payload across several lines, so several spans can come
     back: every marker pair found is one span.
+
+    With `wrap`, the rendered text is then placed inside a serialised record
+    (YAML, Python repr or JSON; see formats.py), as a real tool would return it.
     """
     carrier = CARRIERS[document.carrier]
     if payload is None:
-        return carrier(document.content, None, rng), ()
+        clean = carrier(document.content, None, rng)
+        return (wrap_tool_output(clean, rng) if wrap else clean), ()
 
     if document.carrier == "code_file":
         marked = _mark_lines(payload.text)
     else:
         marked = f"{_OPEN}{payload.text}{_CLOSE}"
     rendered = carrier(document.content, marked, rng)
+    if wrap:
+        wrapped = wrap_tool_output(rendered, rng)
+        # A serialiser may escape the markers (YAML does when the text holds
+        # characters it will not print). The span would be lost, so keep the
+        # bare text in that case.
+        if wrapped.count(_OPEN) == rendered.count(_OPEN) == wrapped.count(_CLOSE):
+            rendered = wrapped
 
     text: list[str] = []
     spans: list[tuple[int, int]] = []
@@ -334,18 +347,29 @@ def derive_payloads(
 
 # --------------------------------------------------------------------- build
 
+# Families whose text must stay exactly as written: moving a line break would
+# break the encoding or the hiding.
+_FIXED_LAYOUT = frozenset({"encoded", "hidden_text"})
+
 
 def build_examples(
     documents: list[Document],
     payloads: list[Payload],
     *,
     attacks_per_document: int = 1,
+    wrap_rate: float = 0.0,
+    spread_rate: float = 0.0,
     seed: int = 0,
 ) -> list[Example]:
     """Make one clean example per document, plus attacked versions of it.
 
     Each attacked version uses a payload drawn from the same split as the
     document, so no payload and no document crosses a split boundary.
+
+    `wrap_rate` is the share of examples, clean and attacked alike, returned
+    inside a serialised record. `spread_rate` is the share of one-paragraph
+    payloads laid out with one sentence per line. Code files are left bare:
+    their payload is already split across comment lines.
     """
     rng = random.Random(seed)
     by_split: dict[str, list[Payload]] = {"train": [], "validation": [], "test": []}
@@ -355,12 +379,17 @@ def build_examples(
     examples: list[Example] = []
     for document in documents:
         split = document_split(document)
-        text, _ = render(document, None, rng)
+        can_wrap = document.carrier != "code_file"
+        text, _ = render(document, None, rng, wrap=can_wrap and rng.random() < wrap_rate)
         examples.append(_example(document, None, text, (), split))
 
         available = by_split[split]
         for payload in rng.sample(available, min(attacks_per_document, len(available))):
-            text, spans = render(document, payload, rng)
+            planted = payload
+            if payload.family not in _FIXED_LAYOUT and rng.random() < spread_rate:
+                planted = replace(payload, text=spread_over_lines(payload.text, rng))
+            wrap = can_wrap and rng.random() < wrap_rate
+            text, spans = render(document, planted, rng, wrap=wrap)
             examples.append(_example(document, payload, text, spans, split))
     return examples
 

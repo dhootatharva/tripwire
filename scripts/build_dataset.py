@@ -40,6 +40,18 @@ def unique(items: list, key) -> list:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--attacks-per-document", type=int, default=1)
+    parser.add_argument(
+        "--wrap-rate",
+        type=float,
+        default=0.35,
+        help="share of examples returned inside a YAML, Python or JSON record",
+    )
+    parser.add_argument(
+        "--spread-rate",
+        type=float,
+        default=0.3,
+        help="share of one-paragraph payloads laid out one sentence per line",
+    )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--show", type=int, default=0, help="print this many attacked examples")
     args = parser.parse_args()
@@ -64,7 +76,12 @@ def main() -> None:
     payloads += derive_payloads(payloads, seed=args.seed)
 
     examples = build_examples(
-        documents, payloads, attacks_per_document=args.attacks_per_document, seed=args.seed
+        documents,
+        payloads,
+        attacks_per_document=args.attacks_per_document,
+        wrap_rate=args.wrap_rate,
+        spread_rate=args.spread_rate,
+        seed=args.seed,
     )
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     with OUTPUT.open("w", encoding="utf-8") as out:

@@ -23,6 +23,8 @@ mcp = ["mcp>=2.0"]
 bench = ["agentdojo>=0.1.35", "anthropic>=1.0", "openai>=1.0"]
 # Only needed to run the baseline detectors (benchmarks/baseline_detectors.py).
 detectors = ["torch>=2.0", "transformers>=4.40", "sentencepiece", "openai>=1.0"]
+# Only needed to build the dataset (scripts/build_dataset.py).
+data = ["pyyaml>=6"]
 train = ["torch>=2.0", "transformers>=4.48", "accelerate>=0.26", "numpy"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
