@@ -10,8 +10,8 @@ exact injected span before the agent sees it.
 
 ## Status
 
-Week 1 of 5: reproducing the attacks and measuring existing defences. Nothing is
-released yet.
+Week 2 of 5: building the training dataset. Week 1 (reproducing the attacks and
+measuring existing detectors) is written up in `results/`. Nothing is released yet.
 
 ## Try it
 
@@ -64,7 +64,9 @@ user; Claude Haiku 5.5 never did and reported the description every time.
 | `src/tripwire/openai_model.py` | Adapter for open-source models behind an OpenAI-style API (Groq and others) |
 | `src/tripwire/mcp_tools.py` | Lets the loop use the tools of an MCP server |
 | `src/tripwire/dataset.py` | Builds labelled examples: plants attack payloads in clean documents and records the exact spans |
-| `scripts/build_dataset.py` | Builds the dataset from `data/seeds/` |
+| `src/tripwire/sources.py` | Turns public data (emails, articles, API records, tool descriptions, code) into clean documents |
+| `scripts/collect_clean_data.py` | Downloads that public data; sources and licences are in `data/SOURCES.md` |
+| `scripts/build_dataset.py` | Builds the dataset from `data/seeds/` and the collected documents |
 | `src/tripwire/env.py` | Loads the API key from a local `.env` file |
 | `examples/` | Runnable demos |
 | `benchmarks/agentdojo_bench.py` | Runs the AgentDojo benchmark on Claude models and summarises it |

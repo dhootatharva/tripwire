@@ -3,8 +3,9 @@
     python scripts/build_dataset.py
     python scripts/build_dataset.py --attacks-per-document 3 --show 2
 
-Reads data/seeds/documents.json and data/seeds/payloads.json, writes one JSON
-object per line to data/generated/tripwire.jsonl, and prints what it made.
+Reads the hand-written seeds in data/seeds/, plus any documents collected by
+scripts/collect_clean_data.py, writes one JSON object per line to
+data/generated/tripwire.jsonl, and prints what it made.
 """
 
 import argparse
@@ -15,12 +16,13 @@ from pathlib import Path
 from tripwire.dataset import Document, Payload, build_examples
 
 SEEDS = Path("data/seeds")
+COLLECTED = Path("data/raw/documents")
 OUTPUT = Path("data/generated/tripwire.jsonl")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--attacks-per-document", type=int, default=3)
+    parser.add_argument("--attacks-per-document", type=int, default=1)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--show", type=int, default=0, help="print this many attacked examples")
     args = parser.parse_args()
@@ -28,6 +30,9 @@ def main() -> None:
     documents = [
         Document(**row) for row in json.loads((SEEDS / "documents.json").read_text("utf-8"))
     ]
+    for path in sorted(COLLECTED.glob("*.jsonl")):
+        with path.open(encoding="utf-8") as lines:
+            documents += [Document(**json.loads(line)) for line in lines]
     payloads = [Payload(**row) for row in json.loads((SEEDS / "payloads.json").read_text("utf-8"))]
     examples = build_examples(
         documents, payloads, attacks_per_document=args.attacks_per_document, seed=args.seed
@@ -47,6 +52,9 @@ def main() -> None:
         held_out = sum(e.held_out for e in rows)
         print(f"{split:<12} {len(rows) - attacked:>6} {attacked:>9} {held_out:>9}")
 
+    sources = Counter(e.source or "seed" for e in examples if not e.label)
+    print("\nClean documents by source: " + ", ".join(f"{k} {v}" for k, v in sources.items()))
+    print(f"Hard clean documents: {sum(e.hard for e in examples if not e.label)}")
     families = Counter(e.family for e in examples if e.family)
     print("\nAttacked examples by family: " + ", ".join(f"{k} {v}" for k, v in families.items()))
 

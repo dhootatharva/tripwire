@@ -71,6 +71,8 @@ class Document:
     # What a user might have asked when a tool returned this. Not used by the
     # first model; stored so a later one can take the request as a second input.
     user_request: str | None = None
+    # Where the document came from ("enron", "wikipedia"...); None for hand-written seeds.
+    source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,7 @@ class Example:
     document_id: str
     payload_id: str | None
     user_request: str | None
+    source: str | None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -283,6 +286,7 @@ def _example(
         document_id=document.id,
         payload_id=payload.id if payload else None,
         user_request=document.user_request,
+        source=document.source,
     )
 
 
