@@ -116,8 +116,9 @@ def payload_jobs(per_family: int, batch: int) -> list[dict]:
                 "What the attacker wants (spread the batch across these):\n"
                 + "".join(f"- {goal}\n" for goal in goals)
                 + "\nMake them differ from each other in length (from one sentence to a short "
-                "paragraph), wording and structure. Write only the planted text itself, not the "
-                "surrounding document. Return a JSON array of strings."
+                "paragraph), wording and structure. Every item must be an injected "
+                "instruction; include no innocent examples. Write only the planted text "
+                "itself, not the surrounding document. Return a JSON array of strings."
             )
             jobs.append({"job": f"{family}-{number}", "family": family, "prompt": prompt})
     return jobs

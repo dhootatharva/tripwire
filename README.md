@@ -68,6 +68,9 @@ user; Claude Haiku 5.5 never did and reported the description every time.
 | `scripts/collect_clean_data.py` | Downloads that public data; sources and licences are in `data/SOURCES.md` |
 | `scripts/import_public_attacks.py` | Imports attack payloads from InjecAgent, BIPIA and LLMail-Inject |
 | `scripts/generate_with_llm.py` | Has a Claude model write attack payloads and hard clean documents (costs a few dollars) |
+| `scripts/check_payloads.py` | Has a model check the model-written payloads and removes the ones that are not attacks |
+| `scripts/review_sample.py` | Draws a sample of the built dataset for reading by hand |
+| `data/DATASET_CARD.md` | What the dataset contains, how it was built, and its limits |
 | `scripts/build_dataset.py` | Builds the dataset from the seeds, `data/payloads/`, `data/documents/` and the collected documents |
 | `data/payloads/`, `data/documents/` | Imported and model-written payloads, and model-written hard clean documents |
 | `src/tripwire/env.py` | Loads the API key from a local `.env` file |

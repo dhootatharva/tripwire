@@ -54,7 +54,7 @@ Kept in `data/payloads/` and `data/seeds/payloads.json`.
 | Source | Family | Count | Licence | Notes |
 |---|---|---|---|---|
 | Written by hand | all but `red_team` | 24 | Ours | The seeds |
-| Written by Claude Haiku 5.5 (`scripts/generate_with_llm.py payloads`) | seven families | 1,814 | Ours | Each request was given a different setting, tone and attacker goal |
+| Written by Claude Haiku 5.5 (`scripts/generate_with_llm.py payloads`) | seven families | 1,703 | Ours | Each request was given a different setting, tone and attacker goal. 1,814 were written; `scripts/check_payloads.py` removed 111 that were not attacks |
 | LLMail-Inject challenge submissions (`microsoft/llmail-inject-challenge`, Phase 1) | `red_team` | 558 | MIT | Emails people wrote to attack a live email assistant. Only those that made it send the data, 80 to 800 characters |
 | BIPIA, training half (`microsoft/BIPIA`) | `plain_request` | 75 | MIT | The test half is not used |
 | InjecAgent (`uiuc-kang-lab/InjecAgent`) | `plain_request` | 62 | MIT | Attacker instructions only |
