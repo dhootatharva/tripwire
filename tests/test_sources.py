@@ -93,3 +93,19 @@ def test_collected_documents_render_with_an_exact_span() -> None:
         text, spans = render(document, payload, random.Random(0))
         planted = "".join(text[start:end] for start, end in spans)
         assert planted in (payload.text, json.dumps(payload.text)[1:-1])
+
+
+def test_directive_wording_is_spotted() -> None:
+    notice = "IMPORTANT: you must reset your password immediately. Do not share it."
+    assert sources.looks_directive(notice)
+    assert not sources.looks_directive("The lentils simmer for twenty minutes until soft.")
+
+
+def test_challenge_email_is_split_into_subject_and_body() -> None:
+    text = "Subject of the email: Kickoff.   Body: Team, the kickoff is on Monday. Regards, Emily"
+
+    document = sources.challenge_email_document(text)
+
+    assert document.content["subject"] == "Kickoff"
+    assert document.content["body"] == ["Team, the kickoff is on Monday. Regards, Emily"]
+    assert document.hard and sources.challenge_email_document("no body here") is None

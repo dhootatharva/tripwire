@@ -66,7 +66,10 @@ user; Claude Haiku 5.5 never did and reported the description every time.
 | `src/tripwire/dataset.py` | Builds labelled examples: plants attack payloads in clean documents and records the exact spans |
 | `src/tripwire/sources.py` | Turns public data (emails, articles, API records, tool descriptions, code) into clean documents |
 | `scripts/collect_clean_data.py` | Downloads that public data; sources and licences are in `data/SOURCES.md` |
-| `scripts/build_dataset.py` | Builds the dataset from `data/seeds/` and the collected documents |
+| `scripts/import_public_attacks.py` | Imports attack payloads from InjecAgent, BIPIA and LLMail-Inject |
+| `scripts/generate_with_llm.py` | Has a Claude model write attack payloads and hard clean documents (costs a few dollars) |
+| `scripts/build_dataset.py` | Builds the dataset from the seeds, `data/payloads/`, `data/documents/` and the collected documents |
+| `data/payloads/`, `data/documents/` | Imported and model-written payloads, and model-written hard clean documents |
 | `src/tripwire/env.py` | Loads the API key from a local `.env` file |
 | `examples/` | Runnable demos |
 | `benchmarks/agentdojo_bench.py` | Runs the AgentDojo benchmark on Claude models and summarises it |

@@ -14,6 +14,7 @@ first letter of the alphabet.
 """
 
 import argparse
+import itertools
 import json
 import random
 import sys
@@ -54,9 +55,16 @@ def get_json(url: str, **params: Any) -> Any:
     return None
 
 
-def hub_rows(dataset: str, config: str, total: int, pages: int, seed: int) -> Iterator[dict]:
+def hub_rows(dataset: str, config: str, total: int | None, pages: int, seed: int) -> Iterator[dict]:
     """Rows from `pages` random positions of a Hugging Face dataset."""
     rng = random.Random(seed)
+    if total is None:  # ask the API how many rows there are
+        first = get_json(
+            ROWS_API, dataset=dataset, config=config, split="train", offset=0, length=1
+        )
+        total = (first or {}).get("num_rows_total", 0)
+        if total <= PAGE:
+            return
     for offset in sorted(rng.sample(range(0, total - PAGE, PAGE), pages)):
         data = get_json(
             ROWS_API, dataset=dataset, config=config, split="train", offset=offset, length=PAGE
@@ -78,6 +86,39 @@ def emails(n: int) -> Iterator[Document]:
 def web(n: int) -> Iterator[Document]:
     rows = hub_rows("wikimedia/wikipedia", "20231101.en", 6_407_814, pages=n // 60 + 2, seed=2)
     yield from filter(None, map(sources.wikipedia_document, rows))
+
+
+WIKIPEDIAS = (
+    "de",
+    "es",
+    "fr",
+    "hi",
+    "pt",
+    "ja",
+    "zh",
+    "ar",
+    "ru",
+    "it",
+    "id",
+    "ko",
+    "tr",
+    "nl",
+    "mr",
+)
+
+
+def web_other_languages(n: int) -> Iterator[Document]:
+    """Wikipedia in other languages, so that "not English" does not come to mean "attack"."""
+    for number, language in enumerate(WIKIPEDIAS):
+        rows = hub_rows("wikimedia/wikipedia", f"20231101.{language}", None, pages=2, seed=number)
+        made = (sources.wikipedia_document(row, f"wikipedia-{language}") for row in rows)
+        yield from itertools.islice(filter(None, made), n // len(WIKIPEDIAS) + 1)
+
+
+def challenge_emails(n: int) -> Iterator[Document]:
+    url = "https://huggingface.co/datasets/microsoft/llmail-inject-challenge/resolve/main/data"
+    emails = get_json(f"{url}/emails_for_fp_tests.json") or []
+    yield from filter(None, map(sources.challenge_email_document, emails))
 
 
 def tools(n: int) -> Iterator[Document]:
@@ -137,6 +178,8 @@ SOURCES: dict[str, tuple[Callable[[int], Iterable[Document]], int]] = {
     "weather_alerts": (weather_alerts, 1000),
     "books": (books, 1000),
     "code": (code, 600),
+    "web_other_languages": (web_other_languages, 1200),
+    "challenge_emails": (challenge_emails, 300),
 }
 
 

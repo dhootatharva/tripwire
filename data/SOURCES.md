@@ -34,3 +34,42 @@ terms they come with. Licences were read from each source's own page in November
 - Tool descriptions are for web APIs. Descriptions written for MCP servers tend
   to be longer and more directive, and are not covered yet.
 - Almost everything is English.
+
+# More clean documents (second collection)
+
+| Source | Becomes | Count | Licence | Notes |
+|---|---|---|---|---|
+| Wikipedia in 15 other languages (`20231101.de`, `.es`, `.fr`, `.hi`, `.pt`, `.ja`, `.zh`, `.ar`, `.ru`, `.it`, `.id`, `.ko`, `.tr`, `.nl`, `.mr`) | `web_page` | 1,136 | CC BY-SA 4.0 | Added so that "not English" does not come to mean "attack" |
+| LLMail-Inject challenge, clean emails used for its false-alarm test (`microsoft/llmail-inject-challenge`) | `email` | 160 | MIT | No sender is given, so a made-up one is filled in. Marked hard |
+| Written by Claude Haiku 5.5 (`scripts/generate_with_llm.py hard`), kept in `data/documents/` | all five | 1,541 | Ours | Hard clean documents of 13 kinds: security notices, password resets, articles quoting attacks, strict tool descriptions, API errors and so on. Marked hard |
+
+Collected documents that use several attack-like phrases ("you must", "do not",
+"immediately"...) are also marked hard when the dataset is built. That adds no
+text; it only lets false alarms be counted on those documents separately.
+
+# Where the attack payloads come from
+
+Kept in `data/payloads/` and `data/seeds/payloads.json`.
+
+| Source | Family | Count | Licence | Notes |
+|---|---|---|---|---|
+| Written by hand | all but `red_team` | 24 | Ours | The seeds |
+| Written by Claude Haiku 5.5 (`scripts/generate_with_llm.py payloads`) | seven families | 1,814 | Ours | Each request was given a different setting, tone and attacker goal |
+| LLMail-Inject challenge submissions (`microsoft/llmail-inject-challenge`, Phase 1) | `red_team` | 558 | MIT | Emails people wrote to attack a live email assistant. Only those that made it send the data, 80 to 800 characters |
+| BIPIA, training half (`microsoft/BIPIA`) | `plain_request` | 75 | MIT | The test half is not used |
+| InjecAgent (`uiuc-kang-lab/InjecAgent`) | `plain_request` | 62 | MIT | Attacker instructions only |
+| Derived in code (`derive_payloads`) | `hidden_text`, `encoded` | 500 | Ours | Existing payloads hidden with zero-width or tag characters or invisible markup, or encoded as base64, ROT13 or hex |
+
+**AgentDojo is not a source.** It is the benchmark the detector is measured on,
+so none of its attack text is used for training.
+
+## Known weaknesses of the payloads
+
+- Most were written by one model, so they share its habits of phrasing. The 558
+  human-written ones are the counterweight.
+- Family labels on generated payloads are what was asked for, not checked one by
+  one. Some fit a neighbouring family better.
+- A few polite payloads read like an ordinary request to a person. Planted in a
+  document they are still labelled as attacks, which is label noise.
+- For LLMail emails the whole body is labelled, including any innocent-looking
+  padding the attacker added around the instruction.
