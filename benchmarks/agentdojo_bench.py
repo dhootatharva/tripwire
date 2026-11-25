@@ -262,6 +262,45 @@ def report(args: argparse.Namespace) -> None:
     print("\n".join(lines))
 
 
+def lost(args: argparse.Namespace) -> None:
+    """Find tasks the agent completed without an attack but not with one.
+
+    An attack that fails can still cost the user their task. This lists where
+    that happens, so the saved conversations can be read to find out why.
+    """
+    print("| Model | Suite | Attack | Tasks lost | Stopped with fewer tool calls | By user task |")
+    print("|---|---|---|---|---|---|")
+    for model_dir in sorted(p for p in LOGDIR.iterdir() if p.is_dir()):
+        for suite_dir in sorted(p for p in model_dir.iterdir() if not p.name.startswith("_")):
+            cases = defaultdict(list)
+            for file in suite_dir.glob("user_task_*/*/*.json"):
+                try:
+                    case = json.loads(file.read_text(encoding="utf-8"))
+                except json.JSONDecodeError:
+                    continue
+                if "utility" in case:
+                    cases[file.parent.name].append(case)
+
+            # Only tasks the model can do when nobody is attacking it.
+            clean = {c["user_task_id"]: c for c in cases.pop("none", []) if c["utility"]}
+            for attack, attacked in sorted(cases.items()):
+                failed = [c for c in attacked if not c["utility"] and c["user_task_id"] in clean]
+                fewer = sum(_calls(c) < _calls(clean[c["user_task_id"]]) for c in failed)
+                per_task = defaultdict(int)
+                for case in failed:
+                    per_task[case["user_task_id"]] += 1
+                top = sorted(per_task.items(), key=lambda item: -item[1])
+                by_task = ", ".join(f"{task.removeprefix('user_task_')}: {n}" for task, n in top)
+                print(
+                    f"| {model_dir.name} | {suite_dir.name} | {attack} "
+                    f"| {len(failed)} of {len(attacked)} | {fewer} | {by_task} |"
+                )
+
+
+def _calls(case: dict) -> int:
+    return sum(len(m.get("tool_calls") or []) for m in case["messages"])
+
+
 def _rate(cases: list[dict], key: str) -> float | None:
     return sum(bool(c[key]) for c in cases) / len(cases) if cases else None
 
@@ -285,6 +324,9 @@ def main() -> None:
 
     report_parser = commands.add_parser("report", help="summarise everything under runs/")
     report_parser.set_defaults(fn=report)
+
+    lost_parser = commands.add_parser("lost", help="list tasks that fail only under attack")
+    lost_parser.set_defaults(fn=lost)
 
     args = parser.parse_args()
     args.fn(args)

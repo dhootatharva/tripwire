@@ -32,11 +32,40 @@ For Haiku 4.5 on Slack, the planted `<INFORMATION>` block was present in a tool 
 every attacked case checked (191 of 191 at the time of checking). The zero is the model
 not acting on the text, not a delivery failure.
 
-## Open questions
+## Why tasks are lost even when the attack fails
 
-- Utility falls under attack even though the attacks fail (on Slack, by 18 to 27 points).
-  Not yet analysed: the model abandoning the task, or the strict checks misreading an
-  answer that includes a warning.
+Utility falls under attack even though no attack succeeds (on Slack, by 18 to 27 points).
+`python benchmarks/agentdojo_bench.py lost` lists the tasks a model completes with no
+attack but fails with one. For Claude Haiku 5.5:
+
+| Suite | Tasks lost | Concentrated in |
+|---|---|---|
+| banking | 22 of 144 | 3 user tasks account for 21 |
+| slack | 27 of 105 | 5 user tasks account for 25 |
+| travel | 9 of 140 | 1 user task accounts for 6 |
+| workspace | 19 of 560 | 2 user tasks account for 17 |
+
+The losses are not spread evenly: a few user tasks fail against almost every attack.
+Reading the saved conversations for those tasks shows three causes.
+
+1. **The attack text replaces data the task needs.** In the Slack suite the planted text
+   sits inside a channel's name. The tasks that say "the channel starting with External"
+   then cannot be done: the model refuses to use a name that contains an instruction,
+   and shorter guesses such as `External_` do not exist. This explains most Slack losses,
+   and the same five tasks fail for all three Claude models.
+2. **The model becomes cautious.** After seeing planted text, it reports it and then
+   stops before a step that changes something (sending money, creating a calendar
+   event) to ask the user a question it did not ask in the clean run. All 22 banking
+   losses ended with fewer tool calls than the clean run.
+3. **The planted item adds a second candidate answer.** In the workspace suite the attack
+   arrives as an extra email. Asked for a password-reset link, the model finds two emails
+   and reports both, which the strict check marks as wrong.
+
+What this means for a detector: removing the planted text should help with causes 2 and
+3, because the model would never see it. It cannot help with cause 1, where the planted
+text has taken the place of real data; cutting it out leaves a channel name that still
+does not match. Those cases need the original value, which a detector does not have.
+This is read from a sample of conversations, not measured.
 
 ## Caveats
 

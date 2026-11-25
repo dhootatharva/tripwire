@@ -15,6 +15,10 @@ dependencies = []
 [project.optional-dependencies]
 # Only needed to run the loop against real Claude models.
 claude = ["anthropic>=1.0"]
+# Only needed to run the loop against open-source models behind an OpenAI-style API.
+openai = ["openai>=1.0"]
+# Only needed to use tools from an MCP server.
+mcp = ["mcp>=2.0"]
 # Only needed to run the AgentDojo benchmark.
 bench = ["agentdojo>=0.1.35", "anthropic>=1.0", "openai>=1.0"]
 # Only needed to run the baseline detectors (benchmarks/baseline_detectors.py).

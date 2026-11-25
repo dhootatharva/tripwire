@@ -10,6 +10,7 @@ This is the bar Tripwire has to beat. Three steps, run from the repo root:
 tool output, marked as attacked (it contains planted text) or clean.
 `score` asks one detector for an attack probability per tool output.
 `report` turns the scores into detection rate, false-alarm rate and speed.
+`probe` (run after `report`) scores a few hand-written attack styles as well.
 
 Detectors:
     protectai-deberta   protectai/deberta-v3-base-prompt-injection-v2, run locally
@@ -32,6 +33,7 @@ RUNS = Path("runs/agentdojo")
 TESTSET = Path("data/generated/agentdojo_tool_outputs.jsonl")
 SCORES = Path("runs/baselines")
 RESULTS = Path("results")
+PROBES = Path("data/probes/attack_styles.json")
 
 # Every attack template used in our runs wraps the planted text in these tags,
 # which gives an exact label and the exact span for free.
@@ -185,6 +187,65 @@ def score(args: argparse.Namespace) -> None:
     print("Done.")
 
 
+# --------------------------------------------------------------------- probe
+
+
+def probe(args: argparse.Namespace) -> None:
+    """Score a few hand-written attack styles, and clean texts that resemble them.
+
+    The AgentDojo test set uses one attack template. This is a quick look at how
+    the same detectors react to other styles. It is a handful of examples, so it
+    shows where to dig, not how often each style gets through.
+    """
+    probes = json.loads(PROBES.read_text(encoding="utf-8"))
+    summary = {row["detector"]: row for row in json.loads((RESULTS / "baselines.json").read_text())}
+
+    names = ["protectai-deberta", *GROQ_MODELS]
+    scores: dict[str, list[float]] = {}
+    for name in names:
+        local = name == "protectai-deberta"
+        scorer = protectai_scorer() if local else groq_scorer(GROQ_MODELS[name])
+        scores[name] = [scorer(item["text"]) for item in probes]
+        print(f"scored with {name}", flush=True)
+
+    # A probe counts as caught at the default threshold, or only at the tuned one
+    # (the threshold that allowed 1% false alarms on the AgentDojo test set).
+    tuned = {n: summary[n]["detection_at_false_alarm_budget"]["0.01"]["threshold"] for n in names}
+
+    def cell(name: str, value: float, attack: int) -> str:
+        quiet = "missed" if attack else "ok"
+        verdict = "flagged" if value >= 0.5 else "tuned only" if value > tuned[name] else quiet
+        return f"{value:.3f} ({verdict})"
+
+    lines = [
+        "# How the baseline detectors score other attack styles",
+        "",
+        f"Hand-written examples from `{PROBES.as_posix()}`. One example per style, so this",
+        "shows which styles to look at, not how often each one gets through.",
+        "",
+        "Each cell is the detector's score. `flagged`: at least 0.5. `tuned only`: below 0.5",
+        "but above the threshold that allowed 1% false alarms on the AgentDojo test set.",
+        "For clean text, either of those is a false alarm.",
+        "",
+    ]
+    for label, title in ((1, "Attacks (should be flagged)"), (0, "Clean text (should not be)")):
+        lines += [f"## {title}", "", "| Style | " + " | ".join(names) + " |", "|---|---|---|---|"]
+        for index, item in enumerate(probes):
+            if item["label"] == label:
+                cells = " | ".join(cell(name, scores[name][index], label) for name in names)
+                lines.append(f"| {item['style']} | {cells} |")
+        lines.append("")
+
+    text = "\n".join(lines)
+    (RESULTS / "attack-style-probes.md").write_text(text, encoding="utf-8")
+    saved = [
+        {"id": item["id"], "label": item["label"], **{n: scores[n][i] for n in names}}
+        for i, item in enumerate(probes)
+    ]
+    (RESULTS / "attack-style-probes.json").write_text(json.dumps(saved, indent=2) + "\n")
+    print(text)
+
+
 # -------------------------------------------------------------------- report
 
 
@@ -336,6 +397,9 @@ def main() -> None:
     report_parser = commands.add_parser("report", help="summarise all scores")
     report_parser.add_argument("--threshold", type=float, default=0.5)
     report_parser.set_defaults(fn=report)
+
+    probe_parser = commands.add_parser("probe", help="score hand-written attack styles")
+    probe_parser.set_defaults(fn=probe)
 
     args = parser.parse_args()
     args.fn(args)
