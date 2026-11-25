@@ -51,6 +51,7 @@ and warned the user in 3 of 3 trials. That is one attack and nine runs, not a be
 | `src/tripwire/env.py` | Loads the API key from a local `.env` file |
 | `examples/` | Runnable demos |
 | `benchmarks/agentdojo_bench.py` | Runs the AgentDojo benchmark on Claude models and summarises it |
+| `benchmarks/baseline_detectors.py` | Measures existing injection detectors on the tool outputs from those runs |
 | `results/` | Benchmark tables and review notes |
 | `tests/` | Tests for the loop, the attack and the adapter (all offline) |
 

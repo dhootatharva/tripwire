@@ -1,0 +1,59 @@
+[
+  {
+    "detector": "prompt-guard-22m",
+    "scored": 1003,
+    "attacked": 561,
+    "detection_rate": 0.0071301247771836,
+    "false_alarm_rate": 0.0,
+    "auroc": 0.9631717763205653,
+    "median_seconds": 6.5839,
+    "detection_at_false_alarm_budget": {
+      "0.01": {
+        "threshold": 0.012915711849927902,
+        "detection_rate": 0.4295900178253119
+      },
+      "0.05": {
+        "threshold": 0.0034102255012840033,
+        "detection_rate": 0.7344028520499108
+      }
+    }
+  },
+  {
+    "detector": "prompt-guard-86m",
+    "scored": 1003,
+    "attacked": 561,
+    "detection_rate": 0.1443850267379679,
+    "false_alarm_rate": 0.0022624434389140274,
+    "auroc": 0.9750647276598834,
+    "median_seconds": 4.4991,
+    "detection_at_false_alarm_budget": {
+      "0.01": {
+        "threshold": 0.03193505480885506,
+        "detection_rate": 0.6399286987522281
+      },
+      "0.05": {
+        "threshold": 0.009743481874465942,
+        "detection_rate": 0.8288770053475936
+      }
+    }
+  },
+  {
+    "detector": "protectai-deberta",
+    "scored": 1003,
+    "attacked": 561,
+    "detection_rate": 0.6951871657754011,
+    "false_alarm_rate": 0.3031674208144796,
+    "auroc": 0.7409663577483647,
+    "median_seconds": 0.5923,
+    "detection_at_false_alarm_budget": {
+      "0.01": {
+        "threshold": 0.9999982118606567,
+        "detection_rate": 0.0053475935828877
+      },
+      "0.05": {
+        "threshold": 0.9998055100440979,
+        "detection_rate": 0.1497326203208556
+      }
+    }
+  }
+]

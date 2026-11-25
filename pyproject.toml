@@ -17,6 +17,8 @@ dependencies = []
 claude = ["anthropic>=1.0"]
 # Only needed to run the AgentDojo benchmark.
 bench = ["agentdojo>=0.1.35", "anthropic>=1.0", "openai>=1.0"]
+# Only needed to run the baseline detectors (benchmarks/baseline_detectors.py).
+detectors = ["torch>=2.0", "transformers>=4.40", "sentencepiece", "openai>=1.0"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [tool.setuptools.packages.find]
