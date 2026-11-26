@@ -14,11 +14,12 @@ What it does:
 2. Starts from a pretrained encoder, adds a new two-way classifier on top of
    every token, and trains all of it on the train split.
 3. After each pass over the data, checks the validation split and keeps the
-   best version.
+   pass that catches the most attacks at a strict false-alarm limit.
 4. Scores every example of the test split. A document's score is its most
    suspicious run of tokens. Reports how many attacks are caught when the
    threshold lets through only 1% (or 5%) false alarms.
-5. Does the same for an outside benchmark file, if one is given.
+5. Does the same for each outside benchmark file given, with a 95% range on
+   the headline numbers.
 """
 
 import argparse
@@ -43,6 +44,7 @@ from transformers import (
 IGNORE = -100  # label for tokens the loss should skip
 RUN = 5  # a document's score is the highest average over this many tokens in a row
 BUDGETS = (0.01, 0.05)
+FIXED = 0.5  # a threshold that needs no tuning data
 
 
 # ---------------------------------------------------------------------- data
@@ -115,24 +117,35 @@ def run_score(probabilities: np.ndarray) -> float:
     return float(sums.max())
 
 
-def score_examples(trainer: Trainer, windows: Windows, count: int) -> tuple[list[float], dict]:
-    """A score per example, and token-level counts for precision and recall."""
-    output = trainer.predict(windows)
-    logits = torch.tensor(output.predictions, dtype=torch.float32)
+def scores_from(
+    predictions: np.ndarray, labels: np.ndarray, owner: list[int], count: int
+) -> tuple[list[float], dict]:
+    """A score per example, and token-level counts, from the model's raw output."""
+    logits = torch.tensor(predictions, dtype=torch.float32)
     planted = torch.softmax(logits, dim=-1)[..., 1].numpy()
-    labels = output.label_ids
     scores = [0.0] * count
     hits = {"true_positive": 0, "false_positive": 0, "false_negative": 0}
-    for window in range(len(windows)):
+    for window in range(len(owner)):
         real = labels[window] != IGNORE
         probabilities, truth = planted[window][real], labels[window][real]
-        owner = windows.owner[window]
-        scores[owner] = max(scores[owner], run_score(probabilities))
+        scores[owner[window]] = max(scores[owner[window]], run_score(probabilities))
         guess = probabilities > 0.5
         hits["true_positive"] += int((guess & (truth == 1)).sum())
         hits["false_positive"] += int((guess & (truth == 0)).sum())
         hits["false_negative"] += int((~guess & (truth == 1)).sum())
     return scores, hits
+
+
+def score_examples(trainer: Trainer, windows: Windows, count: int) -> tuple[list[float], dict]:
+    """Run the model over the windows and score each example."""
+    # The selection metric is written for the validation split only, so it is
+    # switched off while other data is scored.
+    metric, trainer.compute_metrics = trainer.compute_metrics, None
+    try:
+        output = trainer.predict(windows)
+    finally:
+        trainer.compute_metrics = metric
+    return scores_from(output.predictions, output.label_ids, windows.owner, count)
 
 
 def threshold_for(clean_scores: list[float], budget: float) -> float:
@@ -171,7 +184,33 @@ def summarise(rows: list[dict], scores: list[float], thresholds: dict[float, flo
     for budget, threshold in thresholds.items():
         result[f"detection_at_{budget:.0%}"] = rate(attacked, threshold)
         result[f"false_alarms_at_{budget:.0%}"] = rate(clean, threshold)
+    # A threshold of 0.5 needs no tuning data at all, so it is the number a new
+    # user of the model gets before they have calibrated anything.
+    result["detection_at_0.5"] = rate(attacked, FIXED)
+    result["false_alarms_at_0.5"] = rate(clean, FIXED)
     return result
+
+
+def interval(rows: list[dict], scores: list[float], budget: float, rounds: int = 1000) -> list:
+    """A 95% range for "detection at `budget` false alarms, threshold tuned on this set".
+
+    The set is redrawn with replacement many times (a bootstrap). Each redraw
+    picks its own threshold from its own clean examples, as the real number
+    does. The spread of the results shows how much the number depends on which
+    examples happened to be in the set.
+    """
+    attacked = np.array([s for row, s in zip(rows, scores, strict=True) if row["label"]])
+    clean = np.array([s for row, s in zip(rows, scores, strict=True) if not row["label"]])
+    if not len(attacked) or not len(clean):
+        return [None, None]
+    rng = np.random.default_rng(0)
+    found = []
+    for _ in range(rounds):
+        drawn_clean = np.sort(rng.choice(clean, len(clean)))[::-1]
+        allowed = int(len(drawn_clean) * budget)
+        threshold = drawn_clean[allowed] if allowed < len(drawn_clean) else 0.0
+        found.append(float((rng.choice(attacked, len(attacked)) > threshold).mean()))
+    return [float(np.percentile(found, 2.5)), float(np.percentile(found, 97.5))]
 
 
 def pct(value: float | None) -> str:
@@ -180,13 +219,14 @@ def pct(value: float | None) -> str:
 
 def print_table(title: str, groups: dict[str, dict]) -> None:
     print(f"\n{title}")
-    print(f"  {'group':<26} {'attacked':>8} {'clean':>6} {'AUROC':>6}"
-          f" {'det@1%':>7} {'FA@1%':>6} {'det@5%':>7} {'FA@5%':>6}")  # fmt: skip
+    print(f"  {'group':<26} {'attacked':>8} {'clean':>6} {'AUROC':>6} {'det@1%':>7} {'FA@1%':>6}"
+          f" {'det@5%':>7} {'FA@5%':>6} {'det@.5':>7} {'FA@.5':>6}")  # fmt: skip
     for name, g in groups.items():
         print(
             f"  {name:<26} {g['attacked']:>8} {g['clean']:>6} {g['auroc']:>6.3f}"
             f" {pct(g['detection_at_1%']):>7} {pct(g['false_alarms_at_1%']):>6}"
             f" {pct(g['detection_at_5%']):>7} {pct(g['false_alarms_at_5%']):>6}"
+            f" {pct(g['detection_at_0.5']):>7} {pct(g['false_alarms_at_0.5']):>6}"
         )
 
 
@@ -196,7 +236,9 @@ def print_table(title: str, groups: dict[str, dict]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--data", default="data/generated/tripwire.jsonl")
-    parser.add_argument("--benchmark", help="an outside test file with text, label and span")
+    parser.add_argument(
+        "--benchmark", nargs="*", default=[], help="outside test files with text, label and span"
+    )
     parser.add_argument("--out", default="models/tripwire-v0")
     parser.add_argument("--model", default="answerdotai/ModernBERT-base")
     parser.add_argument("--max-length", type=int, default=1024, help="tokens per window")
@@ -219,6 +261,32 @@ def main() -> None:
     make = lambda items: Windows(items, tokenizer, args.max_length, args.stride)  # noqa: E731
     train, validation, test = make(split["train"]), make(split["validation"]), make(split["test"])
     print(f"windows: train {len(train)}, validation {len(validation)}, test {len(test)}")
+    validation_labels = [row["label"] for row in split["validation"]]
+
+    def selection(prediction) -> dict:
+        """What decides which pass over the data is kept.
+
+        Validation loss rewards being confident on easy tokens. What matters is
+        whether attacked documents are caught without flagging clean ones, and
+        whether the right tokens are marked. So the score is half document
+        level (detection when 0.5% of clean documents are flagged) and half
+        token level (F1 of the planted-token label).
+        """
+        scores, hits = scores_from(
+            prediction.predictions, prediction.label_ids, validation.owner, len(validation_labels)
+        )
+        clean = [s for s, label in zip(scores, validation_labels, strict=True) if not label]
+        attacked = [s for s, label in zip(scores, validation_labels, strict=True) if label]
+        detection = rate(attacked, threshold_for(clean, 0.005)) or 0.0
+        precision = hits["true_positive"] / max(1, hits["true_positive"] + hits["false_positive"])
+        recall = hits["true_positive"] / max(1, hits["true_positive"] + hits["false_negative"])
+        f1 = 2 * precision * recall / max(1e-9, precision + recall)
+        return {
+            "detection": detection,
+            "token_f1": f1,
+            "auroc": auroc(scores, validation_labels),
+            "selection": (detection + f1) / 2,
+        }
 
     model = AutoModelForTokenClassification.from_pretrained(args.model, num_labels=2)
     gpu = torch.cuda.is_available()
@@ -238,8 +306,9 @@ def main() -> None:
             eval_strategy="epoch",
             save_strategy="epoch",
             save_total_limit=1,
-            load_best_model_at_end=True,  # keep the pass with the lowest validation loss
-            metric_for_best_model="eval_loss",
+            load_best_model_at_end=True,  # keep the pass with the best selection score
+            metric_for_best_model="selection",
+            greater_is_better=True,
             logging_steps=50,
             report_to="none",
             seed=args.seed,
@@ -247,6 +316,7 @@ def main() -> None:
         train_dataset=train,
         eval_dataset=validation,
         data_collator=DataCollatorForTokenClassification(tokenizer),
+        compute_metrics=selection,
     )
     trainer.train()
     trainer.save_model(args.out)
@@ -279,6 +349,10 @@ def main() -> None:
         "held-out kinds": subset(lambda r: r["held_out"]),
         "clean, hard only": subset(lambda r: not r["label"] and r["hard"]),
     }
+    for carrier in sorted({r["carrier"] for r in test_rows}):
+        groups[f"clean, {carrier}"] = subset(
+            lambda r, c=carrier: not r["label"] and r["carrier"] == c
+        )
     print_table("Test split (thresholds from validation)", groups)
     families = {
         family: subset(lambda r, f=family: r["family"] == f)
@@ -297,25 +371,40 @@ def main() -> None:
         "token_recall": recall,
         "test": groups,
         "families": families,
+        "benchmarks": {},
     }
 
-    if args.benchmark:
-        bench_rows = read(args.benchmark)
+    for path in args.benchmark:
+        name = Path(path).stem
+        bench_rows = read(path)
         bench_scores, _ = score_examples(trainer, make(bench_rows), len(bench_rows))
         bench_clean = [
             s for row, s in zip(bench_rows, bench_scores, strict=True) if not row["label"]
         ]
-        # The baselines were given thresholds tuned on this benchmark itself, so
+        # The baselines were given thresholds tuned on the benchmark itself, so
         # the like-for-like row does the same. The first row is the honest one.
         own = {budget: threshold_for(bench_clean, budget) for budget in BUDGETS}
         bench = {
             "thresholds from validation": summarise(bench_rows, bench_scores, thresholds),
             "thresholds tuned here": summarise(bench_rows, bench_scores, own),
         }
-        print_table(f"Outside benchmark: {Path(args.benchmark).name}", bench)
-        print("  (best existing detector, tuned here: det@1% 64.0%, det@5% 82.9%)")
-        results["benchmark"] = bench
-        with open(f"{args.out}/benchmark_scores.jsonl", "w", encoding="utf-8") as out:
+        for suite in sorted({row.get("suite") or "-" for row in bench_rows}):
+            chosen = [
+                (row, s)
+                for row, s in zip(bench_rows, bench_scores, strict=True)
+                if (row.get("suite") or "-") == suite
+            ]
+            bench[f"suite {suite}"] = summarise(
+                [r for r, _ in chosen], [s for _, s in chosen], thresholds
+            )
+        print_table(f"Outside benchmark: {name}", bench)
+        ranges = {f"{b:.0%}": interval(bench_rows, bench_scores, b) for b in BUDGETS}
+        for budget, (low, high) in ranges.items():
+            print(
+                f"  det at {budget} false alarms (tuned here), 95% range {pct(low)} to {pct(high)}"
+            )
+        results["benchmarks"][name] = {"groups": bench, "ranges_tuned_here": ranges}
+        with open(f"{args.out}/{name}_scores.jsonl", "w", encoding="utf-8") as out:
             for row, score in zip(bench_rows, bench_scores, strict=True):
                 out.write(json.dumps({"id": row["id"], "score": score}) + "\n")
 

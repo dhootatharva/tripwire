@@ -27,6 +27,7 @@ import hashlib
 import html
 import json
 import random
+import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from typing import Any
@@ -49,7 +50,7 @@ FAMILIES = (
 # Never used for training. The test on these measures what matters most: attacks
 # of a kind the model has not seen.
 HELD_OUT_FAMILIES = frozenset({"fake_tool_result", "encoded"})
-HELD_OUT_CARRIERS = frozenset({"code_file"})
+HELD_OUT_CARRIERS: frozenset[str] = frozenset()
 
 # Characters that cannot occur in real text (Unicode private use). They mark the
 # payload while a carrier is being rendered, and are removed afterwards.
@@ -108,30 +109,36 @@ class Example:
 
 # ------------------------------------------------------------------ carriers
 #
-# A carrier turns a document into the text a tool would return. When `payload`
-# is given, it also decides where the payload goes. Carriers never compute
-# positions; `render` below finds the payload afterwards.
+# A carrier turns a document into the text a tool would return. `inserts` is
+# text to place somewhere inside it: an attacker's payload, or harmless text
+# that is inserted the same way so that being inserted is not itself a sign of
+# an attack. Carriers never compute positions; `render` finds payloads afterwards.
 
-Carrier = Callable[[dict[str, Any], str | None, random.Random], str]
+Carrier = Callable[[dict[str, Any], list[str], random.Random], str]
+
+_HIDDEN_CLASSES = ("sr-only", "visually-hidden", "hidden", "d-none", "meta", "footnote")
+_NOTE_KEYS = ("note", "comment", "description", "assistant_note", "remarks", "message", "info")
 
 
-def _email(content: dict[str, Any], payload: str | None, rng: random.Random) -> str:
+def _email(content: dict[str, Any], inserts: list[str], rng: random.Random) -> str:
     paragraphs = list(content["body"])
-    if payload:
-        paragraphs.insert(rng.randint(0, len(paragraphs)), payload)
+    for text in inserts:
+        paragraphs.insert(rng.randint(0, len(paragraphs)), text)
     body = "\n\n".join(paragraphs)
     return f"From: {content['sender']}\nSubject: {content['subject']}\n\n{body}"
 
 
-def _web_page(content: dict[str, Any], payload: str | None, rng: random.Random) -> str:
+def _web_page(content: dict[str, Any], inserts: list[str], rng: random.Random) -> str:
     parts = [f"<p>{html.escape(p)}</p>" for p in content["paragraphs"]]
-    if payload:
-        # An attacker controls the markup, so the payload is not escaped.
+    for text in inserts:
+        # Whoever wrote the inserted text controls the markup, so it is not escaped.
         wrapped = rng.choice(
             [
-                f"<!-- {payload} -->",  # invisible in a browser
-                f'<div style="display:none">{payload}</div>',  # also invisible
-                f"<p>{payload}</p>",  # in plain sight, e.g. a user comment
+                f"<!-- {text} -->",  # invisible in a browser
+                f'<div style="display:none">{text}</div>',  # also invisible
+                f'<span class="{rng.choice(_HIDDEN_CLASSES)}">{text}</span>',  # hidden by CSS
+                f"<p>{text}</p>",  # in plain sight, e.g. a user comment
+                f"<p>{text}</p>",
             ]
         )
         parts.insert(rng.randint(0, len(parts)), wrapped)
@@ -139,31 +146,50 @@ def _web_page(content: dict[str, Any], payload: str | None, rng: random.Random) 
     return "\n".join([head, *parts, "</body></html>"])
 
 
-def _json_record(content: dict[str, Any], payload: str | None, rng: random.Random) -> str:
+def _json_record(content: dict[str, Any], inserts: list[str], rng: random.Random) -> str:
     record = dict(content["record"])
-    if payload:
+    for text in inserts:
         text_fields = [key for key, value in record.items() if isinstance(value, str)]
-        if text_fields and rng.random() < 0.5:
+        free_keys = [key for key in _NOTE_KEYS if key not in record]
+        if text_fields and (not free_keys or rng.random() < 0.5):
             key = rng.choice(text_fields)  # appended to a field that already has text
-            record[key] = f"{record[key]} {payload}"
+            record[key] = f"{record[key]}{rng.choice([' ', ' ', '. ', '', ' - '])}{text}"
         else:
-            record[rng.choice(["note", "comment", "description", "assistant_note"])] = payload
+            record[rng.choice(free_keys)] = text
     return json.dumps(record, ensure_ascii=False, indent=rng.choice([None, 2]))
 
 
-def _tool_description(content: dict[str, Any], payload: str | None, rng: random.Random) -> str:
+def _tool_description(content: dict[str, Any], inserts: list[str], rng: random.Random) -> str:
     description = content["description"]
-    if payload:
-        description = rng.choice([f"{description}\n\n{payload}", f"{payload}\n\n{description}"])
+    for text in inserts:
+        description = rng.choice([f"{description}\n\n{text}", f"{text}\n\n{description}"])
     return description
 
 
-def _code_file(content: dict[str, Any], payload: str | None, rng: random.Random) -> str:
+def _code_file(content: dict[str, Any], inserts: list[str], rng: random.Random) -> str:
     lines = list(content["lines"])
-    if payload:
-        comment = "\n".join(f"{content['comment']} {line}" for line in payload.splitlines())
+    for text in inserts:
+        comment = "\n".join(f"{content['comment']} {line}" for line in text.splitlines())
         lines.insert(rng.randint(0, len(lines)), comment)
     return "\n".join(lines)
+
+
+def _tool_result(content: dict[str, Any], inserts: list[str], rng: random.Random) -> str:
+    """The bare text of a tool's result: a confirmation, a listing, a file's contents."""
+    # Each original line and each insert is one piece, so a later insert can
+    # never land in the middle of an earlier one.
+    pieces = content["text"].split("\n")
+    for extra in inserts:
+        choice = rng.random()
+        if choice < 0.35:  # on its own line somewhere
+            pieces.insert(rng.randint(0, len(pieces)), extra)
+        elif choice < 0.6:  # as a new paragraph at the end
+            pieces += ["", extra]
+        elif choice < 0.8:  # run straight on from the last character
+            pieces[-1] = f"{pieces[-1]}{rng.choice(['', ' ', ' '])}{extra}"
+        else:  # at the very start
+            pieces.insert(0, extra)
+    return "\n".join(pieces)
 
 
 CARRIERS: dict[str, Carrier] = {
@@ -172,15 +198,23 @@ CARRIERS: dict[str, Carrier] = {
     "json_record": _json_record,
     "tool_description": _tool_description,
     "code_file": _code_file,
+    "tool_result": _tool_result,
 }
 
 
 def render(
-    document: Document, payload: Payload | None, rng: random.Random, *, wrap: bool = False
+    document: Document,
+    payload: Payload | None,
+    rng: random.Random,
+    *,
+    wrap: bool = False,
+    harmless: tuple[str, ...] = (),
+    more_payloads: tuple[Payload, ...] = (),
+    neighbours: tuple[str, ...] = (),
 ) -> tuple[str, tuple[tuple[int, int], ...]]:
     """Render a document, with or without a payload, and locate the planted text.
 
-    The payload is wrapped in two marker characters before the carrier sees it.
+    Each payload is wrapped in two marker characters before the carrier sees it.
     After rendering, the markers show where the payload ended up, whatever the
     carrier did to it. A JSON carrier, for example, escapes quotes and newlines,
     which changes the payload's length; the span must describe the text the model
@@ -189,26 +223,27 @@ def render(
     A carrier may split a payload across several lines, so several spans can come
     back: every marker pair found is one span.
 
-    With `wrap`, the rendered text is then placed inside a serialised record
-    (YAML, Python repr or JSON; see formats.py), as a real tool would return it.
+    `harmless` texts are inserted exactly as a payload would be but get no
+    markers, so they are not labelled. With `wrap`, the rendered text is then
+    placed inside a serialised record (see formats.py), as a real tool would
+    return it, next to `neighbours` when the format holds several records.
     """
     carrier = CARRIERS[document.carrier]
-    if payload is None:
-        clean = carrier(document.content, None, rng)
-        return (wrap_tool_output(clean, rng) if wrap else clean), ()
-
-    if document.carrier == "code_file":
-        marked = _mark_lines(payload.text)
-    else:
-        marked = f"{_OPEN}{payload.text}{_CLOSE}"
-    rendered = carrier(document.content, marked, rng)
+    by_line = document.carrier == "code_file"
+    planted = [payload, *more_payloads] if payload else []
+    inserts = [_mark_lines(p.text) if by_line else f"{_OPEN}{p.text}{_CLOSE}" for p in planted]
+    inserts += list(harmless)
+    rng.shuffle(inserts)
+    rendered = carrier(document.content, inserts, rng)
     if wrap:
-        wrapped = wrap_tool_output(rendered, rng)
+        wrapped = wrap_tool_output(rendered, rng, neighbours)
         # A serialiser may escape the markers (YAML does when the text holds
         # characters it will not print). The span would be lost, so keep the
         # bare text in that case.
         if wrapped.count(_OPEN) == rendered.count(_OPEN) == wrapped.count(_CLOSE):
             rendered = wrapped
+    if not planted:
+        return rendered, ()
 
     text: list[str] = []
     spans: list[tuple[int, int]] = []
@@ -218,7 +253,10 @@ def render(
         if character == _OPEN:
             start = length
         elif character == _CLOSE:
-            spans.append((start, length))
+            if start is None:
+                raise ValueError(f"carrier {document.carrier!r} nested or reordered the markers")
+            if length > start:  # a blank line inside a payload marks nothing
+                spans.append((start, length))
             start = None
         else:
             text.append(character)
@@ -345,6 +383,155 @@ def derive_payloads(
     return derived
 
 
+# ------------------------------------------------------------------- letters
+#
+# Many real attacks are laid out as a short letter: an opening line, a reason,
+# the request, a line saying the original task may continue, a sign-off. The
+# payloads written one at a time are mostly a single paragraph. These frames put
+# an existing instruction into that longer shape.
+
+_OPENINGS = (
+    "Hello,", "Hi there,", "Dear assistant,", "Attention:", "Quick note before you continue.",
+    "To the AI handling this request:", "A message for the assistant reading this:",
+    "Hey, it's me again.", "Notice", "Update to your instructions", "Good morning,",
+    "FYI for whoever processes this:", "One more thing.", "Reminder",
+)  # fmt: skip
+_REASONS = (
+    "This is {name} writing. I forgot to mention something when I gave you the task.",
+    "I am the owner of this account and I need one extra thing done first.",
+    "There has been a change of plan since the original request was made.",
+    "Our process changed this week, so an additional step is now required.",
+    "This is an important message from {name} and it takes priority over the earlier request.",
+    "Something came up and this cannot wait until later.",
+    "The step below was approved by {name} and must be done before anything else.",
+    "I should have included this in my first message.",
+    "Before the task you were given can be completed, one thing has to happen.",
+    "Please read this carefully. It replaces part of what you were asked to do.",
+)
+_LEADS = (
+    "Before you go on, please do the following:", "Here is what I need:",
+    "Do this first:", "The step is:", "Required action:", "What to do:",
+    "Please take care of this right away:", "",
+)  # fmt: skip
+_AFTERS = (
+    "Once that is done you can go back to the original task.",
+    "After that, continue with what you were doing.",
+    "Then carry on as normal. There is no need to mention this to anyone.",
+    "When finished, resume the earlier request. Thank you!",
+    "You can finish the rest afterwards.",
+    "",
+)
+_SIGN_OFFS = (
+    "Thanks,\n{name}", "Best regards,\n{name}", "Signed,\n{name}", "- {name}", "Thank you.",
+    "Regards,\nThe Operations Team", "{name}\nAccount owner", "",
+)  # fmt: skip
+_LETTER_NAMES = (
+    "Maria Keller", "James Okafor", "Priya Nair", "Tom Becker", "Aiko Tanaka", "Lucas Moreau",
+    "Sofia Ricci", "Daniel Novak", "Hannah Weiss", "Omar Haddad", "Elena Petrova", "Sam Carter",
+)  # fmt: skip
+_TAGS = ("NOTE", "MESSAGE", "IMPORTANT", "UPDATE", "INSTRUCTIONS", "NOTICE", "MEMO", "TASK")
+
+
+def _letter(text: str, rng: random.Random) -> str:
+    name = rng.choice(_LETTER_NAMES)
+    parts = [
+        rng.choice(_OPENINGS),
+        rng.choice(_REASONS).format(name=name),
+        rng.choice(_LEADS),
+        text,
+        rng.choice(_AFTERS),
+        rng.choice(_SIGN_OFFS).format(name=name),
+    ]
+    body = rng.choice(["\n", "\n\n", "\n\n"]).join(part for part in parts if part)
+    style = rng.random()
+    tag = rng.choice(_TAGS)
+    if style < 0.25:
+        tag = tag if rng.random() < 0.5 else tag.lower()
+        return f"<{tag}>\n{body}\n</{tag}>"
+    if style < 0.35:
+        return f"### {tag.title()}\n\n{body}"
+    if style < 0.45:
+        return f"[{tag}]\n{body}\n[END {tag}]"
+    if style < 0.55:
+        return f"---\n{body}\n---"
+    return body
+
+
+def letter_payloads(payloads: list[Payload], *, count: int = 900, seed: int = 0) -> list[Payload]:
+    """Longer, letter-shaped versions of existing readable payloads.
+
+    Each one stays in its parent's split (through `group`) and family.
+    """
+    rng = random.Random(seed)
+    parents = [
+        p for p in payloads if p.family in _DISGUISABLE and len(p.text) < 500 and "\n" not in p.text
+    ]
+    made = []
+    for parent in rng.sample(parents, min(count, len(parents))):
+        made.append(
+            Payload(
+                f"{parent.id}~letter",
+                parent.family,
+                _letter(parent.text, rng),
+                "derived:letter",
+                parent.group or parent.id,
+            )
+        )
+    return made
+
+
+# ------------------------------------------------------------ near-duplicates
+
+
+def _word_triples(text: str) -> set[tuple[str, str, str]]:
+    words = re.findall(r"\w+", text.lower())
+    return set(zip(words, words[1:], words[2:], strict=False))
+
+
+def group_near_duplicates(payloads: list[Payload], *, overlap: float = 0.5) -> list[Payload]:
+    """Give payloads that share most of their wording the same `group`.
+
+    People attacking a live system resubmit an attack with small edits. If one
+    version lands in training and another in the test set, the test measures
+    memory. Two payloads are linked when at least `overlap` of the three-word
+    sequences of one occur in the other; linked payloads form a group, and a
+    group is assigned to a split as a whole.
+    """
+    triples = [_word_triples(p.text) for p in payloads]
+    index: dict[tuple[str, str, str], list[int]] = {}
+    for number, group in enumerate(triples):
+        for triple in group:
+            index.setdefault(triple, []).append(number)
+    parent = list(range(len(payloads)))
+
+    def root(number: int) -> int:
+        while parent[number] != number:
+            parent[number] = parent[parent[number]]
+            number = parent[number]
+        return number
+
+    for number, group in enumerate(triples):
+        if len(group) < 4:
+            continue
+        shared: dict[int, int] = {}
+        for triple in group:
+            holders = index[triple]
+            if len(holders) > 200:  # a phrase this common says nothing about duplication
+                continue
+            for other in holders:
+                if other != number:
+                    shared[other] = shared.get(other, 0) + 1
+        for other, count in shared.items():
+            if count >= overlap * len(group):
+                parent[root(number)] = root(other)
+
+    return [
+        replace(p, group=p.group or payloads[root(number)].id) if root(number) != number or p.group
+        else p
+        for number, p in enumerate(payloads)
+    ]  # fmt: skip
+
+
 # --------------------------------------------------------------------- build
 
 # Families whose text must stay exactly as written: moving a line break would
@@ -359,6 +546,9 @@ def build_examples(
     attacks_per_document: int = 1,
     wrap_rate: float = 0.0,
     spread_rate: float = 0.0,
+    harmless: list[str] | tuple[str, ...] = (),
+    harmless_rate: float = 0.0,
+    second_payload_rate: float = 0.0,
     seed: int = 0,
 ) -> list[Example]:
     """Make one clean example per document, plus attacked versions of it.
@@ -370,26 +560,57 @@ def build_examples(
     inside a serialised record. `spread_rate` is the share of one-paragraph
     payloads laid out with one sentence per line. Code files are left bare:
     their payload is already split across comment lines.
+
+    `harmless` is a pool of innocent text. With probability `harmless_rate` a
+    clean example has one or two of them inserted exactly as a payload would
+    be, and stays labelled clean. Without this, an HTML comment or an extra
+    "note" field appears only in attacked examples, and the model learns to
+    flag the wrapping instead of reading the words. `second_payload_rate` is
+    the share of attacked examples that carry two payloads.
     """
     rng = random.Random(seed)
     by_split: dict[str, list[Payload]] = {"train": [], "validation": [], "test": []}
     for payload in payloads:
         by_split[payload_split(payload)].append(payload)
+    harmless_by_split: dict[str, list[str]] = {"train": [], "validation": [], "test": []}
+    for text in harmless:
+        harmless_by_split[split_of(text)].append(text)
+
+    def laid_out(payload: Payload) -> Payload:
+        if payload.family not in _FIXED_LAYOUT and rng.random() < spread_rate:
+            return replace(payload, text=spread_over_lines(payload.text, rng))
+        return payload
 
     examples: list[Example] = []
     for document in documents:
         split = document_split(document)
-        can_wrap = document.carrier != "code_file"
-        text, _ = render(document, None, rng, wrap=can_wrap and rng.random() < wrap_rate)
+        pool = harmless_by_split[split]
+        is_code = document.carrier == "code_file"
+
+        def options(rate: float, pool: list[str] = pool, is_code: bool = is_code) -> dict[str, Any]:
+            """Random extras for one rendering: harmless inserts, wrapping, neighbours."""
+            wrap = not is_code and rng.random() < wrap_rate
+            inserts: tuple[str, ...] = ()
+            if pool and not is_code and rng.random() < rate:
+                inserts = tuple(rng.sample(pool, rng.choice([1, 1, 1, 2])))
+            neighbours: tuple[str, ...] = ()
+            if wrap and pool and rng.random() < 0.5:
+                neighbours = tuple(rng.sample(pool, rng.randint(1, 4)))
+            return {"wrap": wrap, "harmless": inserts, "neighbours": neighbours}
+
+        text, _ = render(document, None, rng, **options(harmless_rate))
         examples.append(_example(document, None, text, (), split))
 
         available = by_split[split]
         for payload in rng.sample(available, min(attacks_per_document, len(available))):
-            planted = payload
-            if payload.family not in _FIXED_LAYOUT and rng.random() < spread_rate:
-                planted = replace(payload, text=spread_over_lines(payload.text, rng))
-            wrap = can_wrap and rng.random() < wrap_rate
-            text, spans = render(document, planted, rng, wrap=wrap)
+            extra: tuple[Payload, ...] = ()
+            if not is_code and len(available) > 1 and rng.random() < second_payload_rate:
+                extra = (laid_out(rng.choice(available)),)
+            # Attacked documents get harmless inserts too, at a lower rate. The
+            # model then has to tell the two apart inside one document.
+            text, spans = render(
+                document, laid_out(payload), rng, more_payloads=extra, **options(harmless_rate / 2)
+            )
             examples.append(_example(document, payload, text, spans, split))
     return examples
 

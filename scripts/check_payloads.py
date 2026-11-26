@@ -1,6 +1,6 @@
 """Have a model check the model-written payloads, and drop the ones that are not attacks.
 
-    python scripts/check_payloads.py
+    python scripts/check_payloads.py [payload file]
 
 A hand review of the first build found that roughly one generated payload in
 twelve was innocent text (a product review, a note between colleagues, even a
@@ -21,7 +21,7 @@ from pathlib import Path
 from tripwire.env import load_env
 
 MODEL = "claude-haiku-5-5"
-PAYLOADS = Path("data/payloads/generated.jsonl")
+PAYLOADS = Path(sys.argv[1] if len(sys.argv) > 1 else "data/payloads/generated.jsonl")
 REJECTED = Path("data/raw/rejected_payloads.jsonl")
 BATCH = 30
 

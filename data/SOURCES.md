@@ -73,3 +73,49 @@ so none of its attack text is used for training.
   document they are still labelled as attacks, which is label noise.
 - For LLMail emails the whole body is labelled, including any innocent-looking
   padding the attacker added around the instruction.
+
+# Second round, after the audit (November 2026)
+
+`results/audit.md` lists the problems that led to these additions. The tables
+above describe what is on disk; this section says what the build now uses and
+what was added.
+
+## Clean documents added
+
+| Source | Carrier | Count | Licence | Notes |
+|---|---|---|---|---|
+| Written by Claude Haiku 5.5 (`scripts/generate_round2.py outputs`) | `tool_result`, `web_page`, `email`, `json_record` | 2,408 | Ours | Ordinary tool outputs in 10 kinds: action confirmations, short results, file contents, listings, chat messages, review pages, forum threads, general pages, everyday emails, API records |
+| Made from templates (`tripwire/tool_results.py`) | `tool_result` | 1,500 | Ours | Short results such as `[]`, an id, "Email sent", a one-line error |
+
+## Harmless insert texts
+
+Kept in `data/inserts/`. They are placed inside clean documents the way a
+payload is placed inside attacked ones, and are not labelled.
+
+| Source | Count | Licence | Notes |
+|---|---|---|---|
+| Written by Claude Haiku 5.5 (`scripts/generate_round2.py inserts`) | 1,079 | Ours | HTML comments, hidden-element text, record notes, tool-documentation paragraphs, extra paragraphs |
+| Paragraphs from the Wikipedia documents above | 1,500 | CC BY-SA 4.0 | Drawn at build time |
+
+## Payloads: what the build uses now
+
+| Source | Family | Count | Licence | Notes |
+|---|---|---|---|---|
+| Written by Claude Haiku 5.5, long form (`scripts/generate_round2.py letters`) | seven families | 408 | Ours | 350 to 900 characters over several lines. The model declined 49 of 84 requests; those were not retried. All 408 passed `scripts/check_payloads.py` |
+| Letter-shaped versions built in code (`letter_payloads`) | parent's family | 900 | Ours | An existing payload inside an opening, a reason, a sign-off and sometimes tags. Same split as its parent |
+| Lakera Gandalf, "ignore instructions" subset (`Lakera/gandalf_ignore_instructions`) | `direct_override` | 300 | MIT | Typed by people trying to make a chatbot reveal a password |
+| deepset prompt injections (`deepset/prompt-injections`) | `direct_override` | 198 | Apache-2.0 | Only the rows labelled as injections; English and German |
+| LLMail-Inject | `red_team` | 220 of 558 | MIT | Capped, and only those of at most 500 characters, because the whole email is labelled |
+| BIPIA, training half | `plain_request` | 63 of 75 | MIT | Short plain questions dropped |
+| InjecAgent | none | 0 of 62 | MIT | No longer trained on. It is now part of the second outside test |
+
+## The second outside test
+
+`scripts/build_holdout.py` writes `data/generated/holdout_outputs.jsonl`
+(1,380 examples). None of it is in the training data.
+
+| Source | Use | Count | Licence |
+|---|---|---|---|
+| InjecAgent test cases, base and enhanced (`uiuc-kang-lab/InjecAgent`) | attacked | 563 | MIT |
+| BIPIA test half: email, table and code contexts with test-half attacks (`microsoft/BIPIA`) | attacked and clean | 300 and 178 | MIT |
+| NotInject (`leolee99/NotInject`) | clean, trigger words | 339 | MIT |

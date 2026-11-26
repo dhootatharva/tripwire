@@ -156,6 +156,10 @@ def groq_scorer(model: str) -> Scorer:
 
 
 def score(args: argparse.Namespace) -> None:
+    global TESTSET, SCORES
+    if args.testset:  # another labelled file in the same shape, scored into its own folder
+        TESTSET = Path(args.testset)
+        SCORES = SCORES / TESTSET.stem
     out_path = SCORES / f"{args.detector}.jsonl"
     SCORES.mkdir(parents=True, exist_ok=True)
     done = set()
@@ -392,6 +396,7 @@ def main() -> None:
         "--detector", required=True, choices=["protectai-deberta", *GROQ_MODELS]
     )
     score_parser.add_argument("--limit", type=int, help="only score this many (for a quick try)")
+    score_parser.add_argument("--testset", help="score this file instead of the AgentDojo test set")
     score_parser.set_defaults(fn=score)
 
     report_parser = commands.add_parser("report", help="summarise all scores")
