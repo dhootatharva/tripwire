@@ -26,6 +26,10 @@ detectors = ["torch>=2.0", "transformers>=4.40", "sentencepiece", "openai>=1.0"]
 # Only needed to build the dataset (scripts/build_dataset.py).
 data = ["pyyaml>=6"]
 train = ["torch>=2.0", "transformers>=4.48", "accelerate>=0.26", "numpy"]
+# Needed to scan text with the exported model (tripwire.detector). No PyTorch.
+scan = ["onnxruntime>=1.17", "tokenizers>=0.15", "numpy"]
+# Only needed to turn a trained checkpoint into ONNX files (scripts/export_onnx.py).
+export = ["torch>=2.0", "transformers>=4.48", "onnx>=1.15", "onnxruntime>=1.17"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [tool.setuptools.packages.find]
