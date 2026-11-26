@@ -13,7 +13,7 @@ from tripwire.detector import Detector, ScanResult, Span, run_score
 
 MODEL = Path("models/onnx")
 needs_model = pytest.mark.skipif(
-    not (MODEL / "model.int8.onnx").exists(), reason="exported model not present"
+    not (MODEL / "model.onnx").exists(), reason="exported model not present"
 )
 
 

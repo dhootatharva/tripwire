@@ -75,7 +75,7 @@ class Detector:
         self,
         folder: str | Path = "models/onnx",
         *,
-        quantized: bool = True,
+        quantized: bool = False,  # 8-bit is smaller but changes verdicts; see results/onnx.md
         threshold: float = THRESHOLD,
         batch_size: int = 8,
         threads: int | None = None,
