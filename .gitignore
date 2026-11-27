@@ -34,3 +34,6 @@ research_notes/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Scratch exercises
+playground/
