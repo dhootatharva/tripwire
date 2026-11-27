@@ -30,7 +30,13 @@ train = ["torch>=2.0", "transformers>=4.48", "accelerate>=0.26", "numpy"]
 scan = ["onnxruntime>=1.17", "tokenizers>=0.15", "numpy"]
 # Only needed to turn a trained checkpoint into ONNX files (scripts/export_onnx.py).
 export = ["torch>=2.0", "transformers>=4.48", "onnx>=1.15", "onnxruntime>=1.17"]
+# Only needed to guard a LangGraph agent (tripwire.langgraph_guard).
+langgraph = ["langgraph>=1.0", "langchain-core>=1.0"]
 dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+# Run an MCP server behind Tripwire: tripwire-proxy --model DIR -- <server command>
+tripwire-proxy = "tripwire.proxy:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

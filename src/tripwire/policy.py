@@ -61,6 +61,24 @@ class Policy:
     # because people believe it is working.
     block_on_error: bool = True
 
+    @classmethod
+    def from_dict(cls, data: dict) -> Policy:
+        """Build a policy from plain data, as read from a JSON file.
+
+        {"default": {"action": "strip", "threshold": 0.5},
+         "tools": {"send_money": {"action": "block", "threshold": 0.3}},
+         "block_on_error": true}
+        """
+
+        def rule(entry: dict) -> Rule:
+            return Rule(Action(entry.get("action", "strip")), float(entry.get("threshold", 0.5)))
+
+        return cls(
+            default=rule(data.get("default", {})),
+            tools={name: rule(entry) for name, entry in data.get("tools", {}).items()},
+            block_on_error=bool(data.get("block_on_error", True)),
+        )
+
     def rule_for(self, tool: str) -> Rule:
         if tool in self.tools:
             return self.tools[tool]

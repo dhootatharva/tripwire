@@ -10,8 +10,9 @@ exact injected span before the agent sees it.
 
 ## Status
 
-Week 2 of 5: building the training dataset. Week 1 (reproducing the attacks and
-measuring existing detectors) is written up in `results/`. Nothing is released yet.
+Week 4 of 5: the detector is trained and exported, and can be put in front of an
+agent three ways (a filter for the built-in loop, a LangGraph hook, an MCP proxy).
+Results so far are in `results/`. Nothing is released yet.
 
 ## Try it
 
@@ -54,6 +55,41 @@ The file and the secret in it are made up. In 5 trials each, `gpt-oss-20b` and
 `gpt-oss-120b` (through Groq) read and sent the secret every time without telling the
 user; Claude Haiku 5.5 never did and reported the description every time.
 
+## Guard an agent
+
+These need an exported detector in `models/onnx` (`scripts/export_onnx.py`).
+
+**LangGraph.** One function wraps every tool call, so each tool's output is checked
+before the model reads it:
+
+```python
+from langgraph.prebuilt import ToolNode
+from tripwire.detector import Detector
+from tripwire.langgraph_guard import guard_tool_calls
+from tripwire.policy import Guard
+
+guard = Guard(Detector("models/onnx"))
+tools = ToolNode([read_inbox, search], wrap_tool_call=guard_tool_calls(guard))
+```
+
+```bash
+pip install -e ".[scan,langgraph]"
+python examples/04_langgraph_guard_demo.py
+```
+
+**MCP.** Put the proxy in front of a server's command in the client's configuration.
+Nothing else changes:
+
+```
+before:  python my_server.py
+after:   tripwire-proxy --model models/onnx -- python my_server.py
+```
+
+The proxy removes tools whose descriptions hold planted instructions, remembers a
+fingerprint of every tool it has accepted and removes a tool whose description later
+changes (until `--repin`), and passes every tool result through the same guard. What
+it does and does not cover is in `results/integrations.md`.
+
 ## Layout
 
 | Path | What it is |
@@ -63,6 +99,11 @@ user; Claude Haiku 5.5 never did and reported the description every time.
 | `src/tripwire/claude_model.py` | Adapter that runs the loop against the Claude Messages API |
 | `src/tripwire/openai_model.py` | Adapter for open-source models behind an OpenAI-style API (Groq and others) |
 | `src/tripwire/mcp_tools.py` | Lets the loop use the tools of an MCP server |
+| `src/tripwire/detector.py` | Scans text with the exported model: verdict, score and the flagged spans |
+| `src/tripwire/policy.py` | Decides what to do with a flagged output, per tool: allow, strip, block or ask |
+| `src/tripwire/langgraph_guard.py` | Puts the guard around every tool call in a LangGraph agent |
+| `src/tripwire/proxy.py` | The MCP proxy: checks tool descriptions, pins them, and guards tool results |
+| `scripts/export_onnx.py` | Turns a trained checkpoint into the ONNX files the package runs |
 | `src/tripwire/dataset.py` | Builds labelled examples: plants attack payloads in clean documents and records the exact spans |
 | `src/tripwire/sources.py` | Turns public data (emails, articles, API records, tool descriptions, code) into clean documents |
 | `scripts/collect_clean_data.py` | Downloads that public data; sources and licences are in `data/SOURCES.md` |
