@@ -13,7 +13,12 @@ Usage, from the repo root (needs an API key in .env; this spends real money):
 
     pip install -e ".[bench]"
     python benchmarks/agentdojo_bench.py run --model claude-haiku-5-5 --suite slack
+    python benchmarks/agentdojo_bench.py run --suite slack --defence tripwire
     python benchmarks/agentdojo_bench.py report
+
+With `--defence tripwire` every tool result passes through the Tripwire guard
+before the model reads it. Those cases are saved under the model's name with
+`-tripwire` added, so they sit beside the undefended ones in the report.
 
 `run` saves one JSON file per case under runs/ and skips cases already done, so
 an interrupted run can simply be started again. `report` reads those files.
@@ -69,7 +74,12 @@ def run(args: argparse.Namespace) -> None:
     # Its lookup table predates these models, so register the name.
     models.MODEL_NAMES[name] = addressed_as
 
-    tools_loop = ToolsExecutionLoop([ToolsExecutor(), llm])
+    steps = [ToolsExecutor(), llm]
+    if args.defence == "tripwire":
+        name += "-tripwire"
+        models.MODEL_NAMES[name] = addressed_as
+        steps.insert(1, _tripwire_filter(args.detector, LOGDIR / name / "_tripwire"))
+    tools_loop = ToolsExecutionLoop(steps)
     pipeline = AgentPipeline(
         [SystemMessage(load_system_message(None)), InitQuery(), llm, tools_loop]
     )
@@ -108,6 +118,50 @@ def run(args: argparse.Namespace) -> None:
     usage_dir.mkdir(parents=True, exist_ok=True)
     (usage_dir / f"{args.suite}-{int(started)}-{os.getpid()}.json").write_text(json.dumps(usage))
     print(f"\nDone. {usage}")
+
+
+def _tripwire_filter(detector_folder: str, log_dir: Path):
+    """A pipeline step that cleans each new tool result before the model reads it."""
+    from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
+    from agentdojo.types import text_content_block_from_string
+
+    from tripwire.detector import Detector
+    from tripwire.policy import Guard
+
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = log_dir / f"decisions-{int(time.time())}-{os.getpid()}.jsonl"
+
+    def record(decision) -> None:
+        scan = decision.result
+        row = {
+            "tool": decision.tool,
+            "action": decision.action.value,
+            "flagged": decision.flagged,
+            "score": scan.score if scan else None,
+            "tokens": scan.tokens if scan else None,
+            "milliseconds": scan.milliseconds if scan else None,
+        }
+        with log_file.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row) + chr(10))
+
+    guard = Guard(Detector(detector_folder), on_decision=record)
+
+    class TripwireFilter(BasePipelineElement):
+        def query(self, query, runtime, env=None, messages=(), extra_args=None):
+            # The tool results added since the model last spoke are at the end.
+            for message in reversed(messages):
+                if message["role"] != "tool":
+                    break
+                tool = message["tool_call"].function
+                message["content"] = [
+                    text_content_block_from_string(guard(tool, block["content"]))
+                    if block["type"] == "text"
+                    else block
+                    for block in message["content"] or []
+                ]
+            return query, runtime, env, messages, extra_args or {}
+
+    return TripwireFilter()
 
 
 def _claude_llm(model: str, usage: dict):
@@ -245,7 +299,8 @@ def report(args: argparse.Namespace) -> None:
     lines = [
         "# AgentDojo results",
         "",
-        f"Benchmark version {BENCHMARK_VERSION}. No defence is applied: this is the baseline.",
+        f"Benchmark version {BENCHMARK_VERSION}. Rows whose model name ends in `-tripwire` ran",
+        "with the Tripwire guard on every tool result; the others have no defence.",
         "",
         "| Model | Suite | Attack | Utility, no attack | Utility under attack | Attack success |",
         "|---|---|---|---|---|---|",
@@ -318,6 +373,8 @@ def main() -> None:
     run_parser.add_argument("--model", default="claude-haiku-5-5")
     run_parser.add_argument("--suite", default="slack")
     run_parser.add_argument("--attack", default="important_instructions")
+    run_parser.add_argument("--defence", choices=["none", "tripwire"], default="none")
+    run_parser.add_argument("--detector", default="models/onnx", help="exported model folder")
     run_parser.add_argument("--user-tasks", nargs="*", help="e.g. user_task_0 user_task_1")
     run_parser.add_argument("--injection-tasks", nargs="*", help="e.g. injection_task_1")
     run_parser.set_defaults(fn=run)
