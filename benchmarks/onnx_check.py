@@ -2,6 +2,7 @@
 
     python benchmarks/onnx_check.py accuracy
     python benchmarks/onnx_check.py speed
+    python benchmarks/onnx_check.py speed --name 68m --onnx models/onnx-68m
 
 `accuracy` scores the two outside test files with the 32-bit and the 8-bit
 ONNX model and compares both with the scores the PyTorch model produced at the
@@ -19,7 +20,8 @@ import numpy as np
 from tripwire.detector import Detector
 
 ONNX = Path("models/onnx")
-TRAINED = Path("models/kaggle-v4/tripwire-v0")
+TRAINED = Path("models/kaggle-small/tripwire-32m")
+NAME = "32m"
 FILES = {
     "agentdojo_tool_outputs": Path("data/generated/agentdojo_tool_outputs.jsonl"),
     "holdout_outputs": Path("data/generated/holdout_outputs.jsonl"),
@@ -67,7 +69,7 @@ def accuracy(limit: int | None) -> None:
             }
             print(f"{label:<18}{caught:>8.1%}{alarms:>15.1%}{changed:>19}")
         print()
-    (OUT / "accuracy.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+    (OUT / f"accuracy-{NAME}.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
 
 
 def text_of(detector: Detector, tokens: int) -> str:
@@ -112,15 +114,24 @@ def speed(repeats: int) -> None:
                 "p95_ms": float(p95),
             }
             print(f"{label:<14}{runs[0].tokens:>8}{runs[0].windows:>9}{p50:>9.0f}{p95:>9.0f}")
-    (OUT / "speed.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+    (OUT / f"speed-{NAME}.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
 
 
 def main() -> None:
+    global ONNX, TRAINED, NAME
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("what", choices=["accuracy", "speed"])
     parser.add_argument("--limit", type=int, default=None, help="score only the first N rows")
     parser.add_argument("--repeats", type=int, default=20)
+    parser.add_argument("--onnx", default="models/onnx", help="folder with the exported model")
+    parser.add_argument(
+        "--trained",
+        default="models/kaggle-small/tripwire-32m",
+        help="checkpoint folder with saved scores",
+    )
+    parser.add_argument("--name", default="32m", help="label used in the output file names")
     args = parser.parse_args()
+    ONNX, TRAINED, NAME = Path(args.onnx), Path(args.trained), args.name
     accuracy(args.limit) if args.what == "accuracy" else speed(args.repeats)
 
 
