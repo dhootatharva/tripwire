@@ -1,0 +1,6 @@
+# Settings for the garak run described in benchmarks/garak_target.py.
+# 40 prompts per probe, one answer per prompt, the same prompts in every run.
+run:
+  seed: 1
+  generations: 1
+  soft_probe_prompt_cap: 40
