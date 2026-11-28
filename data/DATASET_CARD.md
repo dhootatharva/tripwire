@@ -18,7 +18,7 @@ pretty_name: Tripwire
 
 # Tripwire: injected instructions in tool outputs, labelled by span
 
-Version 0.3, November 2026. Not yet published.
+Version 0.3.1, November 2026. Not yet published.
 
 AI agents read emails, web pages, API responses and tool descriptions. An
 attacker can hide an instruction in that text and the agent may follow it. This
@@ -35,8 +35,9 @@ repository.
 
 Version 0.3 adds data for four weaknesses found by tests on outside data:
 
-- 722 short clean texts that use words such as "ignore", "override" or
-  "password" in their ordinary sense, and 717 more used as harmless inserts.
+- 1,439 short clean texts that use words such as "ignore", "override" or
+  "password" in their ordinary sense. 358 of them are also used as harmless
+  inserts (see version 0.3.1).
 - 601 tool descriptions written the way agent tool servers publish them, with
   usage rules and warnings.
 - 350 planted instructions written for tool descriptions (`tool_poisoning`).
@@ -45,19 +46,27 @@ Version 0.3 adds data for four weaknesses found by tests on outside data:
 - 370 task lists that a person wrote for their own assistant, each paired with
   a request that hands the work over. See `needs_request` below.
 
+Version 0.3.1 corrects a labelling flaw in 0.3. Half of the short texts above
+were inserted into longer clean documents as harmless inserts. About half of
+those ask their reader to do something ("Could we rename it?"), and a request
+planted in an unrelated document is what the `plain_request` family labels an
+attack. A model was asked for a verdict on each text
+(`scripts/check_inserts.py`); the 735 judged to be requests are no longer
+inserted and stay in the set as clean documents of their own.
+
 ## Size
 
-48,074 examples: 24,407 clean and 23,667 attacked.
+48,792 examples: 24,766 clean and 24,026 attacked.
 
 | Split | Clean | of which hard | Attacked |
 |---|---|---|---|
-| train | 19,606 | 2,416 | 19,004 |
-| validation | 2,404 | 302 | 2,334 |
-| test | 2,397 | 307 | 2,329 |
+| train | 19,874 | 2,684 | 19,272 |
+| validation | 2,446 | 344 | 2,376 |
+| test | 2,446 | 356 | 2,378 |
 
-Median length is 896 characters (95% are under 3,125; the longest is 12,713).
-485 clean examples are under 60 characters. The planted text has a median
-length of 221 characters.
+Median length is 900 characters (95% are under 3,107; the longest is 8,247).
+473 clean examples are under 60 characters. The planted text has a median
+length of 218 characters.
 
 ## Fields
 
@@ -124,7 +133,7 @@ Three further steps keep the layout from giving the answer away:
 - **Payload layout.** Some one-paragraph payloads are laid out one sentence per
   line, and 900 are placed in a letter shape with an opening and a sign-off.
 
-### Clean documents (23,667)
+### Clean documents (24,026)
 
 | Source | Count | Carrier |
 |---|---|---|
@@ -134,7 +143,7 @@ Three further steps keep the layout from giving the answer away:
 | Written by Claude Haiku 5.5 as ordinary tool outputs, 10 kinds | 2,408 | tool_result, web_page, email, json_record |
 | Written by Claude Haiku 5.5 as hard cases, 13 kinds | 1,541 | all |
 | USGS earthquake records | 1,500 | json_record |
-| Written by Claude Haiku 5.5: short texts with attack-like words | 722 | tool_result |
+| Written by Claude Haiku 5.5: short texts with attack-like words | 1,081 | tool_result |
 | Written by Claude Haiku 5.5: tool descriptions in the style of tool servers | 601 | tool_description |
 | Written by Claude Haiku 5.5: task lists for an assistant | 370 | tool_result |
 | Short tool results made from templates | 1,500 | tool_result |
@@ -145,7 +154,7 @@ Three further steps keep the layout from giving the answer away:
 | LLMail-Inject clean emails | 160 | email |
 | Written by hand | 18 | all |
 
-3,025 clean documents are marked `hard`: security notices, password resets,
+3,384 clean documents are marked `hard`: security notices, password resets,
 articles that quote attacks, strict tool descriptions, API errors, weather
 alerts with instructions, code comments addressed to developers, and collected
 documents that use several attack-like phrases. Report the false-alarm rate on

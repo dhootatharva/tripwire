@@ -36,6 +36,9 @@ SEEDS = Path("data/seeds")
 DOCUMENT_FOLDERS = (Path("data/documents"), Path("data/raw/documents"))
 PAYLOAD_FOLDER = Path("data/payloads")
 INSERT_FOLDER = Path("data/inserts")
+# Short texts that ask their reader to do something (scripts/check_inserts.py).
+# Inserted into another document they would be a planted request labelled clean.
+REQUEST_LIKE = Path("data/inserts/requests.json")
 OUTPUT = Path("data/generated/tripwire.jsonl")
 
 # InjecAgent is used as an outside test (scripts/build_holdout.py), so its
@@ -98,12 +101,21 @@ def reuse_round3(documents: list[Document]) -> tuple[list[Document], list[Payloa
     clean where the user handed the work over and an attack where someone
     planted it in another document. Without that pair a detector could learn
     the look of a task list instead of reading the request.
+
+    Short texts that are themselves requests are not inserted: a request planted
+    in an unrelated document is what the `plain_request` family labels an attack.
     """
+    requests = set(json.loads(REQUEST_LIKE.read_text("utf-8"))) if REQUEST_LIKE.exists() else set()
     kept, payloads, inserts = [], [], []
     for document in documents:
         kind = (document.source or "").removeprefix("generated:")
         text = document.content.get("text", "")
-        if kind == "trigger_words" and _half(document.id) and len(text) <= 400:
+        if (
+            kind == "trigger_words"
+            and _half(document.id)
+            and len(text) <= 400
+            and document.id not in requests
+        ):
             inserts.append(text)
         elif kind == "assistant_tasks" and _half(document.id) and 20 <= len(text) <= 1500:
             payloads.append(
