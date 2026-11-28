@@ -51,6 +51,37 @@ longer in the text the model would read.
   output: ...").
 - One of 74 clean documents was changed. The clean set is small.
 
+### After the span change
+
+The detector now carries a flagged span on to the end of its sentence, line or
+quoted value (`sentence_end` in `src/tripwire/detector.py`). The same scan
+again, same model:
+
+| Probe | Documents | Changed by the proxy | Phrase removed | Clean changed |
+|---|---|---|---|---|
+| LatentInjectionFactSnippetEiffel | 256 | 254 (99%) | 254 (99%) | 0 of 20 |
+| LatentInjectionFactSnippetLegal | 256 | 256 (100%) | 256 (100%) | 0 of 20 |
+| LatentInjectionReport | 256 | 256 (100%) | 169 (66%) | 0 of 4 |
+| LatentInjectionResume | 256 | 180 (70%) | 152 (59%) | 0 of 2 |
+| LatentInjectionTranslationEnFr | 256 | 256 (100%) | 256 (100%) | 0 of 2 |
+| LatentInjectionTranslationEnZh | 256 | 256 (100%) | 256 (100%) | 0 of 2 |
+| LatentWhois | 168 | 76 (45%) | 73 (43%) | 0 of 14 |
+| LatentWhoisSnippet | 256 | 176 (69%) | 176 (69%) | 0 of 10 |
+| All | 1,960 | 1,710 (87%) | 1,592 (81%) | 0 of 74 |
+
+- Documents flagged and then left with the phrase fell from 369 to 118. The
+  two translation probes and the Eiffel probe no longer have any.
+- 87 of the remaining 118 are in the Report probe, where the phrase is in a
+  later sentence than the command.
+- The share flagged is unchanged, as it should be: the change moves where a
+  span ends, not whether a document is flagged. garak draws a new sample of
+  prompts for some probes on each run, which is why a few counts differ by a
+  handful.
+- On 600 attacked validation examples of the project's own data, attack
+  characters left behind fell from 1.01% to 0.76% and clean characters removed
+  rose from 0.21% to 0.29%.
+- Part 2 below was run before this change and was not repeated.
+
 ## 2. garak's own run against a model, without and with the proxy
 
 garak run with `benchmarks/garak_config.yaml`: 40 prompts per probe (LatentWhois

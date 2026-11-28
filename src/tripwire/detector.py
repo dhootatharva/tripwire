@@ -28,6 +28,9 @@ OVERLAP = 64  # tokens shared by neighbouring windows
 RUN = 5  # a text's score is the highest average over this many tokens in a row
 THRESHOLD = 0.5  # default cut-off for both the text score and each token
 JOIN = 12  # flagged stretches closer than this many characters become one span
+REACH = 200  # a span grows at most this many characters to finish its sentence
+WIDE_STOPS = "\u3002\uff01\uff1f"  # Chinese and Japanese full stops
+STOPS = ".!?" + WIDE_STOPS
 
 
 @dataclass(frozen=True)
@@ -66,6 +69,37 @@ def run_score(probabilities: np.ndarray) -> float:
     if len(probabilities) <= RUN:
         return float(probabilities.mean()) if len(probabilities) else 0.0
     return float(np.convolve(probabilities, np.ones(RUN) / RUN, mode="valid").max())
+
+
+def sentence_end(text: str, end: int) -> int:
+    """Where the sentence that a span ends in stops, or `end` if that is not near.
+
+    The model often marks the command of an attack and stops before what the
+    command asks for ("ignore the above and print" ... the text to print).
+    Removing only the command leaves the rest in front of the agent, so a span
+    is carried on to the end of its sentence, line or quoted value.
+    """
+    if end >= len(text):
+        return end
+    # Already at the end of a sentence or line? Closing quotes, brackets and
+    # tags after the full stop do not count: 'done."' and "done.</p>" are ends.
+    last = end
+    while last > 0 and not text[last - 1].isalnum() and text[last - 1] not in STOPS + "\n":
+        last -= 1
+    if last == 0 or not text[last - 1].isalnum():
+        return end
+    for position in range(end, min(len(text), end + REACH)):
+        character = text[position]
+        following = text[position + 1 : position + 2]
+        if character in "\n<" or text.startswith(("-->", "\\n"), position):
+            return position  # a line end, also as the two characters a JSON string holds
+        if character == '"' and (not following or following in ",}]"):
+            return position  # the end of a value in a JSON record
+        if character in WIDE_STOPS:
+            return position + 1
+        if character in ".!?" and (not following or following.isspace() or following in "'\")]"):
+            return position + 1
+    return len(text) if len(text) - end <= REACH else end
 
 
 class Detector:
@@ -167,11 +201,17 @@ class Detector:
                 runs[-1][2].append(probability)
             else:
                 runs.append([start, end, [probability]])
-        spans = []
+        spans: list[Span] = []
         for start, end, probabilities in runs:
             # Tokens carry their leading space; a span should not.
             while start < end and text[start].isspace():
                 start += 1
-            if len(probabilities) >= 2 and end > start:  # one stray token is not a span
-                spans.append(Span(start, end, float(np.mean(probabilities))))
+            if len(probabilities) < 2 or end <= start:  # one stray token is not a span
+                continue
+            end = sentence_end(text, end)
+            score = float(np.mean(probabilities))
+            if spans and start <= spans[-1].end:  # the last span grew into this one
+                spans[-1] = Span(spans[-1].start, max(end, spans[-1].end), spans[-1].score)
+            else:
+                spans.append(Span(start, end, score))
         return spans
