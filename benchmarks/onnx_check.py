@@ -20,7 +20,7 @@ import numpy as np
 from tripwire.detector import Detector
 
 ONNX = Path("models/onnx")
-TRAINED = Path("models/kaggle-small/tripwire-32m")
+TRAINED = Path("models/kaggle-v3/tripwire-32m")
 NAME = "32m"
 FILES = {
     "agentdojo_tool_outputs": Path("data/generated/agentdojo_tool_outputs.jsonl"),
@@ -126,7 +126,7 @@ def main() -> None:
     parser.add_argument("--onnx", default="models/onnx", help="folder with the exported model")
     parser.add_argument(
         "--trained",
-        default="models/kaggle-small/tripwire-32m",
+        default="models/kaggle-v3/tripwire-32m",
         help="checkpoint folder with saved scores",
     )
     parser.add_argument("--name", default="32m", help="label used in the output file names")

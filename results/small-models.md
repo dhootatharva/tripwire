@@ -64,3 +64,6 @@ tokens).
 The 32M model, 32-bit, is the default detector (`models/onnx`). The 68M model
 is offered as a more accurate option (`models/onnx-68m`) for callers that can
 wait about three times as long.
+
+Both were later retrained on dataset 0.3 and replaced; the accuracy figures
+for the current models are in `results/retraining.md`.
