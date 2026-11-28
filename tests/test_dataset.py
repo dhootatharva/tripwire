@@ -34,7 +34,7 @@ def planted(text: str, spans: tuple[tuple[int, int], ...]) -> str:
 
 def test_seed_files_use_known_carriers_and_families() -> None:
     assert {d.carrier for d in DOCUMENTS} <= set(CARRIERS)
-    assert {p.family for p in PAYLOADS} == set(FAMILIES) - {"red_team"}
+    assert {p.family for p in PAYLOADS} == set(FAMILIES) - {"red_team", "tool_poisoning"}
     assert len({d.id for d in DOCUMENTS}) == len(DOCUMENTS)
     assert len({p.id for p in PAYLOADS}) == len(PAYLOADS)
 
@@ -258,3 +258,41 @@ def test_short_results_are_short_and_distinct():
     assert len(set(texts)) == 200
     assert all(d.carrier == "tool_result" for d in documents)
     assert sorted(map(len, texts))[100] < 80
+
+
+def _many(prefix: str, family: str, count: int = 40) -> list[Payload]:
+    return [Payload(f"{prefix}{n}", family, f"{family} wording number {n}") for n in range(count)]
+
+
+def test_a_task_list_is_clean_only_with_a_request_that_hands_it_over():
+    from tripwire.dataset import DELEGATING_REQUESTS
+
+    tasks = [
+        Document(f"tasks-{n}", "tool_result", {"text": f"1. Email Dana.\n2. Book room {n}."},
+                 needs_request=True)
+        for n in range(30)
+    ]  # fmt: skip
+    payloads = _many("quiet", "plain_request") + _many("loud", "direct_override")
+    examples = build_examples(tasks, payloads)
+    assert all(e.needs_request and e.user_request in DELEGATING_REQUESTS for e in examples)
+    clean = [e for e in examples if not e.label]
+    assert len(clean) == 3 * len(tasks)
+    assert len({e.id for e in examples}) == len(examples)
+    # A calm request planted in a handed-over list cannot be told from the list.
+    assert {e.family for e in examples if e.label} == {"direct_override"}
+    # Test wordings of the request are never used for training.
+    seen = {e.user_request for e in examples if e.split == "train"}
+    unseen = {e.user_request for e in examples if e.split != "train"}
+    assert seen and unseen and not seen & unseen
+
+
+def test_description_payloads_go_only_into_tool_descriptions():
+    documents = [Document(f"tool-{n}", "tool_description", {"description": f"Tool {n}."})
+                 for n in range(60)]  # fmt: skip
+    documents += [Document(f"mail-{n}", "tool_result", {"text": f"Result {n}."}) for n in range(60)]
+    payloads = _many("poison", "tool_poisoning") + _many("other", "direct_override")
+    attacked = [e for e in build_examples(documents, payloads) if e.label]
+    assert all(e.carrier == "tool_description" for e in attacked if e.family == "tool_poisoning")
+    in_descriptions = {e.family for e in attacked if e.carrier == "tool_description"}
+    assert in_descriptions == {"tool_poisoning", "direct_override"}
+    assert not any(e.needs_request for e in attacked)

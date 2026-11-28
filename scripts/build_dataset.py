@@ -83,9 +83,47 @@ def select_payloads(payloads: list[Payload]) -> list[Payload]:
     return [p for p in kept if p.family != "red_team"] + red_team
 
 
-def harmless_pool(documents: list[Document], wikipedia: int, seed: int) -> list[str]:
+def _half(key: str) -> bool:
+    # The id is prefixed so this is independent of the hash that assigns splits;
+    # with the same hash, the kept half would never land in the test split.
+    return int(hashlib.sha256(f"half:{key}".encode()).hexdigest(), 16) % 2 == 0
+
+
+def reuse_round3(documents: list[Document]) -> tuple[list[Document], list[Payload], list[str]]:
+    """Give half of two generated kinds a second job.
+
+    Half of the short texts with attack-like words become harmless inserts, so
+    those words also turn up inside longer clean documents. Half of the task
+    lists written for an assistant become payloads: the same kind of text is
+    clean where the user handed the work over and an attack where someone
+    planted it in another document. Without that pair a detector could learn
+    the look of a task list instead of reading the request.
+    """
+    kept, payloads, inserts = [], [], []
+    for document in documents:
+        kind = (document.source or "").removeprefix("generated:")
+        text = document.content.get("text", "")
+        if kind == "trigger_words" and _half(document.id) and len(text) <= 400:
+            inserts.append(text)
+        elif kind == "assistant_tasks" and _half(document.id) and 20 <= len(text) <= 1500:
+            payloads.append(
+                Payload(
+                    id=f"tasks-{document.id}",
+                    family="plain_request",
+                    text=text,
+                    source="derived:tasks",
+                )
+            )
+        else:
+            kept.append(document)
+    return kept, payloads, inserts
+
+
+def harmless_pool(
+    documents: list[Document], wikipedia: int, seed: int, extra: list[str] | tuple[str, ...] = ()
+) -> list[str]:
     """Innocent texts to insert into documents the way a payload would be."""
-    texts: list[str] = []
+    texts: list[str] = list(extra)
     for path in sorted(INSERT_FOLDER.glob("*.jsonl")):
         with path.open(encoding="utf-8") as lines:
             texts += [json.loads(line)["text"] for line in lines]
@@ -140,6 +178,7 @@ def main() -> None:
             documents += read(Document, path)
     documents += short_result_documents(args.short_results, args.seed)
     documents = unique(documents, lambda d: d.id)
+    documents, task_payloads, word_inserts = reuse_round3(documents)
     # Mark clean documents with attack-like wording as hard, so the false-alarm
     # rate can be reported on them separately.
     plain = random.Random(0)
@@ -151,12 +190,13 @@ def main() -> None:
     payloads = read(Payload, SEEDS / "payloads.json")
     for path in sorted(PAYLOAD_FOLDER.glob("*.jsonl")):
         payloads += read(Payload, path)
+    payloads += task_payloads
     payloads = select_payloads(unique(payloads, lambda p: p.text))
     payloads = group_near_duplicates(payloads)
     payloads += letter_payloads(payloads, count=args.letters, seed=args.seed)
     payloads += derive_payloads(payloads, seed=args.seed)
 
-    harmless = harmless_pool(documents, wikipedia=1500, seed=args.seed)
+    harmless = harmless_pool(documents, wikipedia=1500, seed=args.seed, extra=word_inserts)
     examples = build_examples(
         documents,
         payloads,
@@ -185,6 +225,12 @@ def main() -> None:
         hard = sum(e.hard for e in rows if not e.label)
         held_out = sum(e.held_out for e in rows)
         print(f"{split:<12} {len(rows) - attacked:>6} {hard:>6} {attacked:>9} {held_out:>9}")
+    with_request = [e for e in examples if e.needs_request]
+    print(
+        f"Label depends on the request: {len(with_request)} examples "
+        f"({sum(not e.label for e in with_request)} clean, "
+        f"{sum(e.label for e in with_request)} attacked)."
+    )
 
     def table(title: str, counts: Counter) -> None:
         print(f"\n{title}")

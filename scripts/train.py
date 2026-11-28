@@ -20,6 +20,13 @@ What it does:
    threshold lets through only 1% (or 5%) false alarms.
 5. Does the same for each outside benchmark file given, with a 95% range on
    the headline numbers.
+
+With --with-request the user's request is put in front of the tool output
+("request [SEP] output") so the model can read both. Only the output's tokens
+are labelled and scored. Some examples are clean only because of the request (a
+task list the user asked the agent to carry out); without the option those
+examples are left out, because their labels would be wrong for a model that
+cannot see the request.
 """
 
 import argparse
@@ -45,6 +52,7 @@ IGNORE = -100  # label for tokens the loss should skip
 RUN = 5  # a document's score is the highest average over this many tokens in a row
 BUDGETS = (0.01, 0.05)
 FIXED = 0.5  # a threshold that needs no tuning data
+REQUEST_CHARS = 300  # a longer request is cut; it must leave room for the output
 
 
 # ---------------------------------------------------------------------- data
@@ -61,39 +69,77 @@ def read(path: str, limit: int | None = None) -> list[dict]:
     return rows
 
 
+def request_for(row: dict, drop: float) -> str | None:
+    """The request to show with this example, or None.
+
+    The request is withheld from a share of ordinary examples, chosen by a hash
+    of the id, so the model also works when no request is known. It is never
+    withheld where the label depends on it.
+    """
+    request = row.get("user_request")
+    if not request:
+        return None
+    if drop and not row.get("needs_request"):
+        bucket = int(hashlib.sha256(row["id"].encode()).hexdigest(), 16) % 1000
+        if bucket < drop * 1000:
+            return None
+    return request[:REQUEST_CHARS]
+
+
 class Windows(torch.utils.data.Dataset):
     """Token windows over a list of examples, each with per-token labels.
 
     `owner[i]` says which example window i came from, so the scores of a long
-    example's windows can be put back together.
+    example's windows can be put back together. `requests`, if given, holds one
+    request (or None) per example; it is repeated at the front of every window
+    of that example and its tokens are not labelled.
     """
 
-    def __init__(self, rows: list[dict], tokenizer, max_length: int, stride: int):
-        encoded = tokenizer(
-            [row["text"] for row in rows],
-            truncation=True,
-            max_length=max_length,
-            stride=stride,
-            return_overflowing_tokens=True,
-            return_offsets_mapping=True,
-        )
-        self.owner = encoded["overflow_to_sample_mapping"]
-        self.items = []
-        for window, offsets in enumerate(encoded["offset_mapping"]):
-            spans = rows[self.owner[window]]["spans"]
-            labels = [
-                IGNORE
-                if start == end  # the start and end markers the tokenizer adds
-                else int(any(start < s_end and s_start < end for s_start, s_end in spans))
-                for start, end in offsets
-            ]
-            self.items.append(
-                {
-                    "input_ids": encoded["input_ids"][window],
-                    "attention_mask": encoded["attention_mask"][window],
-                    "labels": labels,
-                }
+    def __init__(
+        self,
+        rows: list[dict],
+        tokenizer,
+        max_length: int,
+        stride: int,
+        requests: list[str | None] | None = None,
+    ):
+        requests = requests or [None] * len(rows)
+        self.owner: list[int] = []
+        self.items: list[dict] = []
+        for paired in (False, True):
+            chosen = [i for i, request in enumerate(requests) if bool(request) == paired]
+            if not chosen:
+                continue
+            texts = [rows[i]["text"] for i in chosen]
+            first = [requests[i] for i in chosen] if paired else texts
+            encoded = tokenizer(
+                first,
+                texts if paired else None,
+                truncation="only_second" if paired else True,
+                max_length=max_length,
+                stride=stride,
+                return_overflowing_tokens=True,
+                return_offsets_mapping=True,
             )
+            for window, offsets in enumerate(encoded["offset_mapping"]):
+                example = chosen[encoded["overflow_to_sample_mapping"][window]]
+                spans = rows[example]["spans"]
+                part = encoded.sequence_ids(window)
+                output = 1 if paired else 0  # which part of the input is the tool output
+                labels = [
+                    IGNORE
+                    if start == end or part[token] != output  # markers, and the request
+                    else int(any(start < s_end and s_start < end for s_start, s_end in spans))
+                    for token, (start, end) in enumerate(offsets)
+                ]
+                self.owner.append(example)
+                self.items.append(
+                    {
+                        "input_ids": encoded["input_ids"][window],
+                        "attention_mask": encoded["attention_mask"][window],
+                        "labels": labels,
+                    }
+                )
 
     def __len__(self) -> int:
         return len(self.items)
@@ -248,18 +294,38 @@ def main() -> None:
     parser.add_argument("--learning-rate", type=float, default=5e-5)
     parser.add_argument("--limit", type=int, help="use only this many examples (for a trial)")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--with-request",
+        action="store_true",
+        help="put the user's request in front of the tool output",
+    )
+    parser.add_argument(
+        "--request-drop",
+        type=float,
+        default=0.3,
+        help="with --with-request: share of ordinary training examples shown without one",
+    )
     args = parser.parse_args()
 
     started = time.time()
     rows = read(args.data, args.limit)
+    if not args.with_request:
+        rows = [row for row in rows if not row.get("needs_request")]
     split = defaultdict(list)
     for row in rows:
         split[row["split"]].append(row)
     print({name: len(items) for name, items in split.items()})
 
     tokenizer = AutoTokenizer.from_pretrained(args.model)
-    make = lambda items: Windows(items, tokenizer, args.max_length, args.stride)  # noqa: E731
-    train, validation, test = make(split["train"]), make(split["validation"]), make(split["test"])
+
+    def make(items: list[dict], drop: float = 0.0) -> Windows:
+        requests = None
+        if args.with_request:
+            requests = [request_for(row, drop) for row in items]
+        return Windows(items, tokenizer, args.max_length, args.stride, requests)
+
+    train = make(split["train"], args.request_drop)
+    validation, test = make(split["validation"]), make(split["test"])
     print(f"windows: train {len(train)}, validation {len(validation)}, test {len(test)}")
     validation_labels = [row["label"] for row in split["validation"]]
 
@@ -349,6 +415,8 @@ def main() -> None:
         "held-out kinds": subset(lambda r: r["held_out"]),
         "clean, hard only": subset(lambda r: not r["label"] and r["hard"]),
     }
+    if args.with_request:
+        groups["label depends on request"] = subset(lambda r: bool(r.get("needs_request")))
     for carrier in sorted({r["carrier"] for r in test_rows}):
         groups[f"clean, {carrier}"] = subset(
             lambda r, c=carrier: not r["label"] and r["carrier"] == c

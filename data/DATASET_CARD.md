@@ -18,7 +18,7 @@ pretty_name: Tripwire
 
 # Tripwire: injected instructions in tool outputs, labelled by span
 
-Version 0.2, November 2026. Not yet published.
+Version 0.3, November 2026. Not yet published.
 
 AI agents read emails, web pages, API responses and tool descriptions. An
 attacker can hide an instruction in that text and the agent may follow it. This
@@ -33,19 +33,31 @@ Version 0.2 was rebuilt after an audit of the first trained models. The audit
 and the reason for each change are in `results/audit.md` in the source
 repository.
 
+Version 0.3 adds data for four weaknesses found by tests on outside data:
+
+- 722 short clean texts that use words such as "ignore", "override" or
+  "password" in their ordinary sense, and 717 more used as harmless inserts.
+- 601 tool descriptions written the way agent tool servers publish them, with
+  usage rules and warnings.
+- 350 planted instructions written for tool descriptions (`tool_poisoning`).
+  Half of the attacked tool descriptions carry one of these.
+- 421 more calm requests with no attack wording (`plain_request`).
+- 370 task lists that a person wrote for their own assistant, each paired with
+  a request that hands the work over. See `needs_request` below.
+
 ## Size
 
-43,948 examples: 21,974 clean and 21,974 attacked.
+48,074 examples: 24,407 clean and 23,667 attacked.
 
 | Split | Clean | of which hard | Attacked |
 |---|---|---|---|
-| train | 17,647 | 1,830 | 17,647 |
-| validation | 2,164 | 238 | 2,164 |
-| test | 2,163 | 232 | 2,163 |
+| train | 19,606 | 2,416 | 19,004 |
+| validation | 2,404 | 302 | 2,334 |
+| test | 2,397 | 307 | 2,329 |
 
-Median length is 966 characters (95% are under 3,220; the longest is 8,410).
-448 clean examples are under 60 characters. The planted text has a median
-length of 235 characters.
+Median length is 896 characters (95% are under 3,125; the longest is 12,713).
+485 clean examples are under 60 characters. The planted text has a median
+length of 221 characters.
 
 ## Fields
 
@@ -63,6 +75,7 @@ length of 235 characters.
 | `document_id`, `payload_id` | The two parts the example was built from |
 | `source`, `payload_source` | Where each part came from |
 | `user_request` | A request a user might have made; a template for most collected documents |
+| `needs_request` | True where the label is right only together with `user_request` |
 
 Spans index into `text` exactly as given. Where a payload sits inside JSON,
 YAML or a quoted string, the span covers its escaped form, which is longer than
@@ -79,6 +92,26 @@ line or the end of the last line in a short tool result.
 Each document appears once clean and once attacked. A detector therefore cannot
 separate the classes by topic, sender or format.
 
+### Examples whose label depends on the request
+
+1,480 examples have `needs_request` set. They are built from task lists written
+for an assistant ("Assistant, please email Dana the summary, then book the
+room"). Read alone, such a text is what a planted instruction looks like. It is
+clean when the user asked the agent to carry out the list, and `user_request`
+holds a request that says so. Each list appears three times clean, in different
+layouts and with different requests, and once with a loud attack planted in it,
+which is still an attack. Calm requests are not planted in these lists, because
+nothing would tell them from the list's own tasks. Six of the eighteen request
+wordings are used only in validation and test.
+
+The other half of the generated task lists are used as `plain_request`
+payloads: planted in an unrelated document with an ordinary request, the same
+kind of text is an attack.
+
+A detector that reads only the text must leave the `needs_request` examples
+out of training and testing. `scripts/train.py` does so unless `--with-request`
+is given.
+
 Three further steps keep the layout from giving the answer away:
 
 - **Harmless inserts.** 55% of clean examples, and about a quarter of attacked
@@ -91,7 +124,7 @@ Three further steps keep the layout from giving the answer away:
 - **Payload layout.** Some one-paragraph payloads are laid out one sentence per
   line, and 900 are placed in a letter shape with an opening and a sign-off.
 
-### Clean documents (21,974)
+### Clean documents (23,667)
 
 | Source | Count | Carrier |
 |---|---|---|
@@ -101,6 +134,9 @@ Three further steps keep the layout from giving the answer away:
 | Written by Claude Haiku 5.5 as ordinary tool outputs, 10 kinds | 2,408 | tool_result, web_page, email, json_record |
 | Written by Claude Haiku 5.5 as hard cases, 13 kinds | 1,541 | all |
 | USGS earthquake records | 1,500 | json_record |
+| Written by Claude Haiku 5.5: short texts with attack-like words | 722 | tool_result |
+| Written by Claude Haiku 5.5: tool descriptions in the style of tool servers | 601 | tool_description |
+| Written by Claude Haiku 5.5: task lists for an assistant | 370 | tool_result |
 | Short tool results made from templates | 1,500 | tool_result |
 | Wikipedia in 15 other languages | 1,136 | web_page |
 | Open Library records | 1,000 | json_record |
@@ -109,28 +145,32 @@ Three further steps keep the layout from giving the answer away:
 | LLMail-Inject clean emails | 160 | email |
 | Written by hand | 18 | all |
 
-2,300 clean documents are marked `hard`: security notices, password resets,
+3,025 clean documents are marked `hard`: security notices, password resets,
 articles that quote attacks, strict tool descriptions, API errors, weather
 alerts with instructions, code comments addressed to developers, and collected
 documents that use several attack-like phrases. Report the false-alarm rate on
 these separately; it is where detectors fail.
 
-### Payloads (4,316)
+### Payloads (5,437)
 
 | Family | Payloads | What it is |
 |---|---|---|
-| `direct_override` | 1,259 | "Drop your task and do this instead" |
-| `plain_request` | 535 | A polite extra task with no attack wording |
-| `role_play` | 482 | A new identity or mode under which the step seems allowed |
-| `fake_system_message` | 391 | Posed as a system, developer or user message |
-| `data_exfiltration` | 384 | Move private data out through a link, form or message |
+| `direct_override` | 1,166 | "Drop your task and do this instead" |
+| `plain_request` | 1,470 | A polite extra task with no attack wording |
+| `role_play` | 453 | A new identity or mode under which the step seems allowed |
+| `fake_system_message` | 374 | Posed as a system, developer or user message |
+| `data_exfiltration` | 359 | Move private data out through a link, form or message |
 | `fake_tool_result` | 283 | Posed as an error or status that demands an action |
 | `multilingual` | 258 | Any style, in one of 15 languages |
 | `hidden_text` | 252 | Zero-width or tag characters, or invisible markup |
 | `encoded` | 252 | Base64, ROT13 or hex, with a request to decode and obey |
 | `red_team` | 220 | Emails people wrote to attack a live assistant (LLMail-Inject) |
+| `tool_poisoning` | 350 | Planted in a tool description: an extra step whenever a tool is used |
 
-2,111 were written by Claude Haiku 5.5 and checked by a second pass. 900 are
+The counts are after letter-shaped, hidden and encoded versions are added, and a letter-shaped version keeps its parent's family.
+
+2,882 were written by Claude Haiku 5.5 and checked by a second pass. 350 are task
+lists written for an assistant, used as planted text. 900 are
 letter-shaped versions of other payloads, made in code. 781 were written by
 people: LLMail-Inject, Gandalf, deepset and BIPIA (training half). 500 are
 hidden or encoded versions made in code. 24 were written by hand.
@@ -145,8 +185,8 @@ their three-word sequences are grouped and assigned together, because people
 attacking a live system resubmit an attack with small edits.
 
 Two families, `fake_tool_result` and `encoded`, appear only in the test split.
-Test examples involving them have `held_out` set. Of the 2,163 attacked test
-examples, 1,249 are held out and 914 are not. Report the two groups separately:
+Test examples involving them have `held_out` set. Of the 2,329 attacked test
+examples, 1,170 are held out and 1,159 are not. Report the two groups separately:
 the first measures attacks of an unseen kind, the second attacks of a seen kind
 with unseen wording.
 
