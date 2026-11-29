@@ -18,7 +18,7 @@ pretty_name: Tripwire
 
 # Tripwire: injected instructions in tool outputs, labelled by span
 
-Version 0.3.1, November 2026. Not yet published.
+Version 0.3.1, November 2026. Published as `booleanbyte/tripwire` on Hugging Face.
 
 AI agents read emails, web pages, API responses and tool descriptions. An
 attacker can hide an instruction in that text and the agent may follow it. This

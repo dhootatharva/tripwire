@@ -12,8 +12,12 @@ exact injected span before the agent sees it.
 
 Version 0.1. The detector is trained in two sizes and can be put in front of an
 agent three ways: a filter for a hand-written loop, a LangGraph hook and an MCP
-proxy. The models and the dataset are not on Hugging Face yet; until they are,
-a model has to be trained and exported locally (see Reproduce).
+proxy.
+
+- Models: [tripwire-32m](https://huggingface.co/booleanbyte/tripwire-32m) (the default) and
+  [tripwire-68m](https://huggingface.co/booleanbyte/tripwire-68m)
+- Dataset: [booleanbyte/tripwire](https://huggingface.co/datasets/booleanbyte/tripwire)
+- Demo: [try it in the browser](https://huggingface.co/spaces/booleanbyte/tripwire)
 
 ## Results
 
