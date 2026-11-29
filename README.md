@@ -17,7 +17,7 @@ proxy.
 - Models: [tripwire-32m](https://huggingface.co/booleanbyte/tripwire-32m) (the default) and
   [tripwire-68m](https://huggingface.co/booleanbyte/tripwire-68m)
 - Dataset: [booleanbyte/tripwire](https://huggingface.co/datasets/booleanbyte/tripwire)
-- Demo: [try it in the browser](https://huggingface.co/spaces/booleanbyte/tripwire)
+- Demo: `python demo/app.py` runs a page on your own machine (see Scan a text)
 
 ## Results
 
