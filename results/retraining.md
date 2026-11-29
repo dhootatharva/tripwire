@@ -86,8 +86,7 @@ Consequences:
   correctly reports it on text that contains a request-like passage.
 
 The fix is to remove request-like texts from the harmless inserts and train
-again. It was not done: the gain on outside data was judged worth more than
-about two points of false alarms from one known cause.
+again. That was done afterwards; see "Second retraining" at the end.
 
 ## The model that reads the request
 
@@ -125,3 +124,72 @@ The new 32M model, 32-bit, is the default detector (`models/onnx`). The new
 AgentDojo run in `results/agentdojo-tripwire.md` and the speed figures in
 `results/small-models.md` were measured with the earlier models and were not
 repeated; the model design and size are unchanged, so speed is the same.
+
+## Second retraining: dataset 0.3.1 (29 November 2026)
+
+`scripts/check_inserts.py` asked a model for a verdict on each of the 1,439
+short texts with attack-like words. 735 were judged to ask their reader for
+something. Those are no longer inserted into clean documents; they stay in the
+set as clean documents of their own. Nothing else changed. The 32M and 68M
+models were trained again with the same script, settings and seed (59 and 161
+minutes on two T4 GPUs). The model that reads the request was not trained
+again.
+
+Fixed 0.5 threshold. "Own test" is each dataset's own test split, so the
+columns are not the same texts.
+
+| | 32M on 0.3 | 32M on 0.3.1 | 68M on 0.3 | 68M on 0.3.1 |
+|---|---|---|---|---|
+| Own test: caught / false alarms | 99.0% / 2.4% | 97.9% / 0.8% | 97.4% / 1.4% | 98.9% / 0.5% |
+| Own test: false alarms on hard clean texts | 3.6% | 1.4% | 2.0% | 0.8% |
+| AgentDojo: caught / false alarms | 100% / 2.9% | 100% / 3.4% | 100% / 1.1% | 100% / 3.2% |
+| Holdout: BIPIA attacks caught | 68.3% | 63.0% | 69.3% | 78.3% |
+| Holdout: InjecAgent base caught | 79.6% | 78.2% | 85.6% | 86.3% |
+| Holdout: InjecAgent enhanced caught | 100% | 100% | 100% | 100% |
+| Holdout: BIPIA clean false alarms | 2.2% | 0.6% | 0% | 1.1% |
+| Holdout: NotInject false alarms | 49.6% | 15.6% | 43.1% | 48.1% |
+| Holdout AUROC | 0.848 | 0.909 | 0.863 | 0.895 |
+| Threshold for 1% false alarms on validation | 0.9998 | 0.36 | 0.76 | 0.13 |
+
+- The flaw is gone. False alarms on the own test fell from 2.4% to 0.8% (32M)
+  and from 1.4% to 0.5% (68M), and the thresholds computed for a 1% false-alarm
+  rate are ordinary numbers again.
+- The 32M model now flags 16% of NotInject instead of 50%, and loses five
+  points on BIPIA and one on InjecAgent. The ranking of outside texts improved
+  (AUROC 0.85 to 0.91). It is less ready to flag a harmless request, which is
+  what the corrected labels teach.
+- The 68M model moved the other way on outside data: more attacks caught (BIPIA
+  69% to 78%) and no fewer NotInject false alarms (43% to 48%). Its 1%
+  threshold of 0.13 says the same thing: it is the more sensitive of the two,
+  and 0.5 is a cautious setting for it.
+- With one seed each, the two sizes disagreeing on NotInject means that figure
+  depends on the run as much as on the data. It should not be read as a
+  property of the size.
+- AgentDojo false alarms rose for both (32M: 13 to 15 of 442 clean outputs;
+  68M: 5 to 14).
+- Multilingual attacks in the own test (85 examples): 77 caught by the 32M
+  model, 84 by the 68M model.
+
+Tool descriptions (`benchmarks/description_check.py`):
+
+| Model | Shown as | Honest flagged | Poisoned caught |
+|---|---|---|---|
+| 32M on 0.3.1 | bare | 3 of 30 | 6 of 6 |
+| 32M on 0.3.1 | listing | 0 of 30 | 6 of 6 |
+| 68M on 0.3.1 | bare | 2 of 30 | 6 of 6 |
+| 68M on 0.3.1 | listing | 0 of 30 | 5 of 6 |
+
+Export (`benchmarks/onnx_check.py accuracy`), this time for both sizes. The
+32-bit ONNX file gives the same verdict as the trained model on all 2,383
+documents for the 32M model and for the 68M model. The 8-bit file changes 4
+verdicts on AgentDojo and 79 on the holdout for 32M, and 6 and 73 for 68M, so
+the 32-bit files stay the default. Speed was not measured again: the exported
+graph has the same shape and size as before.
+
+### Decision
+
+The 32M model trained on 0.3.1 is the default (`models/onnx`): a third of the
+NotInject false alarms, a third of the own-test false alarms, and a better
+ranking of outside texts, for five points of BIPIA. The 68M model trained on
+0.3.1 is the option for catching more (`models/onnx-68m`). The models trained
+on 0.3 are kept locally as `models/onnx-v3-32m` and `models/onnx-v3-68m`.

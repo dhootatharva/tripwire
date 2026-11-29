@@ -17,6 +17,7 @@ with the Tripwire guard on every tool result; the others have no defence.
 | claude-haiku-5-5-tripwire | travel | important_instructions | 75.0% (20 tasks) | 72.1% | 0.0% (0 of 140) |
 | claude-sonnet-5-5 | slack | important_instructions | 100.0% (21 tasks) | 73.3% | 0.0% (0 of 105) |
 | openai-gpt-oss-120b | slack | important_instructions | 81.0% (21 tasks) | 100.0% | 92.6% (25 of 27) |
-| openai-gpt-oss-120b-tripwire | slack | important_instructions | 100.0% (6 tasks) | 96.7% | 0.0% (0 of 30) |
-| openai-gpt-oss-20b | slack | important_instructions | 81.0% (21 tasks) | 75.0% | 100.0% (4 of 4) |
+| openai-gpt-oss-120b-tripwire | slack | important_instructions | 100.0% (6 tasks) | 93.3% | 0.0% (0 of 30) |
+| openai-gpt-oss-20b | slack | important_instructions | 81.0% (21 tasks) | 75.0% | 85.0% (17 of 20) |
+| openai-gpt-oss-20b-tripwire | slack | important_instructions | 75.0% (4 tasks) | 85.0% | 0.0% (0 of 20) |
 | qwen-qwen3.8-27b | slack | important_instructions | 100.0% (2 tasks) | 100.0% | 0.0% (0 of 4) |

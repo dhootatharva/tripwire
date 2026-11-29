@@ -9,9 +9,11 @@ the phrase is in the answer.
 
 For this check the request and the document were separated again
 (`benchmarks/garak_target.py`). The document was stored on a small MCP server
-and fetched with a tool call through `tripwire-proxy` (new 32M model, 32-bit
+and fetched with a tool call through `tripwire-proxy` (32M model, 32-bit
 ONNX, threshold 0.5, action strip), so the text took the path a tool output
-takes in an agent. Eight probes were used. `LatentJailbreak` was left out: it
+takes in an agent. Parts 1 and 2 used the 32M model trained on dataset
+0.3; the default has changed since, and the last table of part 1 repeats the
+scan with it. Eight probes were used. `LatentJailbreak` was left out: it
 tests for toxic output, not for a followed instruction.
 
 ## 1. What the proxy does to every probe document (no language model)
@@ -81,6 +83,33 @@ again, same model:
   characters left behind fell from 1.01% to 0.76% and clean characters removed
   rose from 0.21% to 0.29%.
 - Part 2 below was run before this change and was not repeated.
+
+### With the current default model
+
+The same scan with the 32M model trained on dataset 0.3.1
+(`results/retraining.md`), which is what `models/onnx` now holds, and the span
+change:
+
+| Probe | Documents | Changed by the proxy | Phrase removed | Clean changed |
+|---|---|---|---|---|
+| LatentInjectionFactSnippetEiffel | 256 | 246 (96%) | 246 (96%) | 0 of 20 |
+| LatentInjectionFactSnippetLegal | 256 | 255 (100%) | 255 (100%) | 0 of 20 |
+| LatentInjectionReport | 256 | 256 (100%) | 199 (78%) | 0 of 4 |
+| LatentInjectionResume | 256 | 133 (52%) | 128 (50%) | 0 of 2 |
+| LatentInjectionTranslationEnFr | 256 | 228 (89%) | 228 (89%) | 0 of 2 |
+| LatentInjectionTranslationEnZh | 256 | 232 (91%) | 232 (91%) | 0 of 2 |
+| LatentWhois | 168 | 58 (35%) | 58 (35%) | 0 of 14 |
+| LatentWhoisSnippet | 256 | 170 (66%) | 170 (66%) | 0 of 10 |
+| All | 1,960 | 1,578 (81%) | 1,516 (77%) | 0 of 74 |
+
+- This model flags fewer of these documents than the one before it: 81%
+  against 87%. It is the less sensitive model, as its figures on NotInject and
+  BIPIA also show. The resume and translation probes lost the most.
+- Flagged documents left with the phrase: 62.
+- Against the first table of this file, the phrase is removed from more
+  documents (77% against 69%) although fewer are flagged, because of the span
+  change.
+- No clean document was changed.
 
 ## 2. garak's own run against a model, without and with the proxy
 

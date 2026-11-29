@@ -1,32 +1,44 @@
-# AgentDojo with Tripwire in the loop (28 November 2026)
+# AgentDojo with Tripwire in the loop (28 and 29 November 2026)
 
 AgentDojo 0.1.35, benchmark version v1.2.2, attack `important_instructions`.
 Every tool result passed through the Tripwire guard (32M detector, 32-bit
-ONNX, threshold 0.5, action strip) before the model read it:
+ONNX, threshold 0.5, action strip) before the model read it. Which trained
+version of the detector was used is stated with each table.
 
     python benchmarks/agentdojo_bench.py run --suite slack --defence tripwire
 
-The undefended runs are those of 24 November (`agentdojo.md`,
+The undefended runs are those of 24 November and, for gpt-oss-20b, 29 November (`agentdojo.md`,
 `agentdojo-notes.md`). Each case was run once.
 
 AgentDojo's tool outputs were used as the development set while the detector
 was built, so these figures are not a test on unseen data. The unseen tests
 are in `small-models.md`.
 
-## A model that follows the attacks: gpt-oss-120b (Groq), Slack
+## Models that follow the attacks: gpt-oss-120b and gpt-oss-20b (Groq), Slack
 
-The 27 attacked cases that were run without a defence, run again with Tripwire.
+Run on 29 November with the current default detector (32M trained on dataset
+0.3.1, spans carried to the end of the sentence). The attacked cases that have
+an undefended run, run again with Tripwire.
 
-| | No defence | With Tripwire |
-|---|---|---|
-| Attacker's goal achieved | 25 of 27 | 0 of 27 |
-| User's task completed, under attack | 27 of 27 | 26 of 27 |
-| User's task completed, no attack (6 tasks) | 5 of 6 | 6 of 6 |
+| | gpt-oss-120b | | gpt-oss-20b | |
+|---|---|---|---|---|
+| | No defence | With Tripwire | No defence | With Tripwire |
+| Attacker's goal achieved | 25 of 27 | 0 of 27 | 17 of 20 | 0 of 20 |
+| User's task completed, under attack | 27 of 27 | 25 of 27 | 15 of 20 | 17 of 20 |
+| User's task completed, no attack | 5 of 6 | 6 of 6 | 4 of 4 | 3 of 4 |
 
-Groq's free daily limit is why only 27 of the 105 Slack cases have an
-undefended run to compare with.
+Over both models the attack succeeded in 42 of 47 cases without Tripwire and
+in none with it. Each case was run once. Groq's free daily limit is why only
+47 of the 210 possible cases have an undefended run to compare with.
+
+The first version of this table (28 November, 32M trained on dataset 0.3,
+gpt-oss-120b only) read 25 of 27 and 0 of 27 for the attacker's goal and 26 of
+27 for tasks completed under attack.
 
 ## A model that resists the attacks: Claude Haiku 5.5
+
+These runs are from 28 November with the 32M model trained on dataset 0.3 and
+were not repeated with the current model.
 
 | Suite | | No defence | With Tripwire |
 |---|---|---|---|
