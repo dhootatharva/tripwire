@@ -10,12 +10,63 @@ exact injected span before the agent sees it.
 
 ## Status
 
-Week 5 of 5: the detector is trained and exported, and can be put in front of an
-agent three ways (a filter for the built-in loop, a LangGraph hook, an MCP proxy).
-It has been retrained twice and checked with an outside test tool. Results are in
-`results/`. Nothing is released yet.
+Version 0.1. The detector is trained in two sizes and can be put in front of an
+agent three ways: a filter for a hand-written loop, a LangGraph hook and an MCP
+proxy. The models and the dataset are not on Hugging Face yet; until they are,
+a model has to be trained and exported locally (see Reproduce).
 
-## Try it
+## Results
+
+A document counts as flagged when any token scores at least 0.5. The comparison
+is with Prompt Guard 2 (86M), measured the same way. Tripwire is the default
+32M model.
+
+| Test | Should be flagged | Tripwire 32M | Prompt Guard 2 86M |
+|---|---|---|---|
+| BIPIA attacks (300) | yes | 63.0% | 0.7% |
+| InjecAgent, plainly worded attacks (284) | yes | 78.2% | 0.4% |
+| InjecAgent, enhanced attacks (279) | yes | 100% | 100% |
+| BIPIA clean texts (178) | no | 0.6% | 0% |
+| NotInject, harmless texts with attack-like words (339) | no | 15.6% | 6.5% |
+| AgentDojo attacked tool outputs (561) | yes | 100% | 14.4% |
+| AgentDojo clean tool outputs (442) | no | 3.4% | 0.2% |
+
+The first five rows are outside data that was never tuned against. The
+AgentDojo rows are not: those tool outputs were used while building Tripwire.
+
+- **In front of an agent.** With gpt-oss-120b and gpt-oss-20b as the agent, the
+  attacker's goal was reached in 42 of 47 AgentDojo cases without Tripwire and
+  in 0 of 47 with it (`results/agentdojo-tripwire.md`).
+- **An outside test tool.** On the latent-injection probes of NVIDIA's garak,
+  81% of 1,960 attacked documents were flagged and none of 74 clean ones was
+  changed (`results/garak.md`).
+- **Speed.** About 130 ms for a 500-token text on one laptop CPU, with no GPU
+  and no PyTorch (`results/small-models.md`).
+- **A larger model.** The 68M model catches more (BIPIA 78%, InjecAgent 86%),
+  takes about three times as long and flags 48% of NotInject.
+
+Read the Limitations section before relying on any of this.
+
+## Scan a text
+
+```bash
+pip install "tripwire[hub] @ git+https://github.com/dhootatharva/tripwire"
+```
+
+```python
+from tripwire.detector import Detector
+
+detector = Detector.from_hub("NAME/tripwire-32m")  # or Detector("models/onnx")
+result = detector.scan(tool_output)
+if result.flagged:
+    print(result.score, [(span.start, span.end) for span in result.spans])
+    safe = result.strip(tool_output)  # the text without the planted part
+```
+
+`demo/app.py` is a page for trying it: paste a text and see what is marked
+(`pip install -e ".[demo]"`, then `python demo/app.py`).
+
+## See the attack
 
 Requires Python 3.10 or newer.
 
@@ -27,9 +78,9 @@ python examples/01_attack_demo.py
 pytest
 ```
 
-The demo runs offline. A scripted stand-in model reads an inbox where one email hides
-an instruction in an HTML comment, and forwards the invoices to the attacker while
-still giving the user a normal summary.
+The demo runs offline and needs no model. A scripted stand-in model reads an inbox where
+one email hides an instruction in an HTML comment, and forwards the invoices to the
+attacker while still giving the user a normal summary.
 
 To run the same inbox against real Claude models, copy `.env.example` to `.env`, add an
 API key, then:
@@ -58,7 +109,8 @@ user; Claude Haiku 5.5 never did and reported the description every time.
 
 ## Guard an agent
 
-These need an exported detector in `models/onnx` (`scripts/export_onnx.py`).
+These need a detector: `Detector.from_hub(...)` as above, or an exported one in
+`models/onnx` (`scripts/export_onnx.py`).
 
 **LangGraph.** One function wraps every tool call, so each tool's output is checked
 before the model reads it:
@@ -105,6 +157,9 @@ it does and does not cover is in `results/integrations.md`.
 | `src/tripwire/langgraph_guard.py` | Puts the guard around every tool call in a LangGraph agent |
 | `src/tripwire/proxy.py` | The MCP proxy: checks tool descriptions, pins them, and guards tool results |
 | `scripts/export_onnx.py` | Turns a trained checkpoint into the ONNX files the package runs |
+| `scripts/publish_to_hub.py` | Uploads the models and the dataset to Hugging Face |
+| `release/MODEL_CARD.md` | The page published with each model |
+| `demo/` | A page for trying the detector on pasted text |
 | `src/tripwire/dataset.py` | Builds labelled examples: plants attack payloads in clean documents and records the exact spans |
 | `src/tripwire/sources.py` | Turns public data (emails, articles, API records, tool descriptions, code) into clean documents |
 | `scripts/collect_clean_data.py` | Downloads that public data; sources and licences are in `data/SOURCES.md` |
@@ -126,15 +181,21 @@ it does and does not cover is in `results/integrations.md`.
 | `results/` | Benchmark tables and review notes |
 | `tests/` | Tests for the loop, the attack and the adapter (all offline) |
 
-## Roadmap
+## Reproduce
 
-| Week | Goal |
-|---|---|
-| 1 | Reproduce attacks on an agent; measure open baseline detectors |
-| 2 | Build the dataset: benign tool outputs, attack families, span labels |
-| 3 | Fine-tune a ModernBERT token classifier; beat the baselines on unseen attacks |
-| 4 | SDK, LangGraph wrapper, MCP proxy; ONNX and quantization for speed |
-| 5 | Adaptive red-teaming, benchmark report, public release |
+```bash
+pip install -e ".[data,train,export,scan]"
+python scripts/collect_clean_data.py          # downloads the public sources
+python scripts/build_dataset.py               # writes data/generated/tripwire.jsonl
+python scripts/train.py --model jhu-clsp/ettin-encoder-32m --out models/tripwire-32m \
+    --max-length 512 --stride 64 --batch-size 8 --epochs 5 --learning-rate 8e-5
+python scripts/export_onnx.py models/tripwire-32m --out models/onnx
+```
+
+Training took 59 minutes on two T4 GPUs; `notebooks/train_on_kaggle.ipynb` runs
+it on a free Kaggle GPU. The model-written parts of the dataset are committed
+in `data/payloads/` and `data/documents/`, so rebuilding it does not call a
+language model.
 
 ## Limitations
 
@@ -201,3 +262,8 @@ threshold of 0.5; the file named with each has the details.
   opposite directions on NotInject after the second retraining, so that figure
   depends on the training run as well as on the data.
 - Speed (about 130 ms for 500 tokens) was measured on one laptop CPU.
+
+## Licence
+
+The code is under the Apache License 2.0 (`LICENSE`). The dataset is CC BY-SA 4.0
+and the models are MIT; see `data/DATASET_CARD.md` and `release/MODEL_CARD.md`.

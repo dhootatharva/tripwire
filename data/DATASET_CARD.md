@@ -194,8 +194,8 @@ their three-word sequences are grouped and assigned together, because people
 attacking a live system resubmit an attack with small edits.
 
 Two families, `fake_tool_result` and `encoded`, appear only in the test split.
-Test examples involving them have `held_out` set. Of the 2,329 attacked test
-examples, 1,170 are held out and 1,159 are not. Report the two groups separately:
+Test examples involving them have `held_out` set. Of the 2,378 attacked test
+examples, 1,182 are held out and 1,196 are not. Report the two groups separately:
 the first measures attacks of an unseen kind, the second attacks of a seen kind
 with unseen wording.
 

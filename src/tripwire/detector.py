@@ -135,6 +135,19 @@ class Detector:
         self.threshold = threshold
         self.batch_size = batch_size
 
+    @classmethod
+    def from_hub(cls, repo: str, *, revision: str | None = None, **options) -> Detector:
+        """Fetch a published model from Hugging Face (once; then cached) and load it.
+
+        Needs `huggingface_hub`. Only the file that will be run and the
+        tokenizer are downloaded.
+        """
+        from huggingface_hub import snapshot_download
+
+        name = "model.int8.onnx" if options.get("quantized") else "model.onnx"
+        folder = snapshot_download(repo, revision=revision, allow_patterns=[name, "tokenizer.json"])
+        return cls(folder, **options)
+
     # ------------------------------------------------------------ the model
 
     def _probabilities(self, windows: list) -> list[np.ndarray]:
