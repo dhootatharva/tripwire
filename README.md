@@ -56,7 +56,7 @@ pip install "tripwire[hub] @ git+https://github.com/dhootatharva/tripwire"
 ```python
 from tripwire.detector import Detector
 
-detector = Detector.from_hub("NAME/tripwire-32m")  # or Detector("models/onnx")
+detector = Detector.from_hub("booleanbyte/tripwire-32m")  # or Detector("models/onnx")
 result = detector.scan(tool_output)
 if result.flagged:
     print(result.score, [(span.start, span.end) for span in result.spans])
